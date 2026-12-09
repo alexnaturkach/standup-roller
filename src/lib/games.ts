@@ -10,6 +10,7 @@ import ScratchCard from '@/components/ScratchCard.vue'
 import CutTheWire from '@/components/CutTheWire.vue'
 import Derby from '@/components/Derby.vue'
 import PegDrop from '@/components/PegDrop.vue'
+import LotteryDrum from '@/components/LotteryDrum.vue'
 
 export interface Game {
   id: string
@@ -101,5 +102,13 @@ export const games: Game[] = [
     emoji: '🪙',
     description: 'Drop a chip through the pegs into shuffled slots. Where it lands opens standup.',
     component: PegDrop,
+  },
+  {
+    id: 'lottery',
+    mood: 'carnival',
+    name: 'Lottery Drum',
+    emoji: '🎰',
+    description: 'Spin the drum and draw one ball. Whoever is on it opens standup.',
+    component: LotteryDrum,
   },
 ]
