@@ -1,99 +1,67 @@
 <script setup lang="ts">
 import { ref, onUnmounted } from 'vue'
+import { colorAt } from '@/lib/palette'
+import { randomInt } from '@/lib/random'
+import { useTimeouts } from '@/lib/useTimeouts'
 
 const props = defineProps<{
-  participants?: string[]
+  participants: string[]
 }>()
 
 const emit = defineEmits<{
   'winner-selected': [winner: string]
 }>()
 
-const names: string[] = props.participants ?? ['Alex', 'Casey', 'Robby', 'Sheila']
-const colors = [
-  '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4',
-  '#F7DC6F', '#BB8FCE', '#F0A500', '#58D68D',
-  '#EC407A', '#26C6DA', '#FFA726', '#AB47BC',
-]
+const DURATION_MS = 15_000
+const PASS_MS = 100
+
+const later = useTimeouts()
+const names = props.participants
 
 const gameStarted = ref(false)
-const showResult = ref(false)
-const winner = ref('')
-const currentHolder = ref(0)
 const isPassing = ref(false)
-const passInterval = ref<ReturnType<typeof setInterval> | null>(null)
-const countdown = ref(0)
-const countdownInterval = ref<ReturnType<typeof setInterval> | null>(null)
+const winner = ref('')
+const currentHolder = ref(randomInt(names.length))
+const remainingMs = ref(DURATION_MS)
+
+let passTimer: number | undefined
+let countdownTimer: number | undefined
+
+// Throw to a random other player rather than the next one in order: with in-order passing
+// the holder after the full 15s depends only on timer drift, not on chance.
+const passPotato = () => {
+  if (names.length < 2) return
+  const offset = 1 + randomInt(names.length - 1)
+  currentHolder.value = (currentHolder.value + offset) % names.length
+}
+
+const clearTimers = () => {
+  clearInterval(passTimer)
+  clearInterval(countdownTimer)
+}
 
 const startGame = () => {
   gameStarted.value = true
-  showResult.value = false
-  currentHolder.value = 0
   isPassing.value = true
-  countdown.value = 0
-  
-  // Start passing the potato
-  startPassing()
-  
-  // Start countdown
-  startCountdown()
-}
+  const deadline = performance.now() + DURATION_MS
 
-const startPassing = () => {
-  passInterval.value = setInterval(() => {
-    currentHolder.value = (currentHolder.value + 1) % names.length
-  }, 100) // Pass every 100ms - ultra fast!
-}
-
-const startCountdown = () => {
-  countdown.value = 15 // Fixed 15-second countdown
-  countdownInterval.value = setInterval(() => {
-    countdown.value -= 0.05 // Update every 50ms for smoother countdown
-    if (countdown.value <= 0) {
-      stopGame()
-    }
-  }, 50) // Update every 50ms
+  passTimer = window.setInterval(passPotato, PASS_MS)
+  countdownTimer = window.setInterval(() => {
+    remainingMs.value = Math.max(0, deadline - performance.now())
+    if (remainingMs.value === 0) stopGame()
+  }, 50)
 }
 
 const stopGame = () => {
+  if (!isPassing.value) return
   isPassing.value = false
-  
-  if (passInterval.value) {
-    clearInterval(passInterval.value)
-    passInterval.value = null
-  }
-  
-  if (countdownInterval.value) {
-    clearInterval(countdownInterval.value)
-    countdownInterval.value = null
-  }
-  
-  const safeIndex = names.length > 0 ? (currentHolder.value % names.length) : 0
-  winner.value = names[safeIndex] ?? ''
-  
-  setTimeout(() => {
-    showResult.value = true
-    
-    setTimeout(() => {
-      emit('winner-selected', winner.value)
-    }, 2000)
-  }, 1000)
+  clearTimers()
+
+  winner.value = names[currentHolder.value] ?? ''
+  later(() => emit('winner-selected', winner.value), 2200)
 }
 
-const manualStop = () => {
-  if (isPassing.value) {
-    stopGame()
-  }
-}
-
-onUnmounted(() => {
-  if (passInterval.value) {
-    clearInterval(passInterval.value)
-  }
-  if (countdownInterval.value) {
-    clearInterval(countdownInterval.value)
-  }
-})
+onUnmounted(clearTimers)
 </script>
 
 <template>
@@ -103,47 +71,33 @@ onUnmounted(() => {
       <p>The potato is being passed around! Click "Stop!" when you want to freeze it, or wait 15 seconds!</p>
       <div v-if="!gameStarted" class="game-info">
         <p class="instruction">Click "Start Passing!" to begin the hot potato game</p>
-        <button @click="startGame" class="start-button">
-          Start Passing! 🥔
-        </button>
+        <button @click="startGame" class="start-button">Start Passing! 🥔</button>
       </div>
       <div v-else-if="isPassing" class="game-status">
         <div class="countdown">
-          <div class="countdown-bar" :style="{ width: `${(countdown / 15) * 100}%` }"></div>
-          <p class="countdown-text">{{ countdown.toFixed(2) }}s</p>
+          <div class="countdown-bar" :style="{ width: `${(remainingMs / DURATION_MS) * 100}%` }"></div>
+          <p class="countdown-text">{{ (remainingMs / 1000).toFixed(2) }}s</p>
         </div>
-        <button @click="manualStop" class="stop-button">
-          Stop! 🛑
-        </button>
+        <button @click="stopGame" class="stop-button">Stop! 🛑</button>
       </div>
     </div>
-    
+
     <div class="players-container">
-      <div 
-        v-for="(name, index) in names" 
+      <div
+        v-for="(name, index) in names"
         :key="name"
         class="player"
-        :class="{ 
+        :class="{
           'has-potato': currentHolder === index,
-          'passing': isPassing && currentHolder === index
+          passing: isPassing && currentHolder === index,
         }"
-        :style="{ backgroundColor: colors[index % colors.length] }"
+        :style="{ backgroundColor: colorAt(index) }"
       >
         <div class="player-avatar">
           <span class="player-emoji">👤</span>
         </div>
         <div class="player-name">{{ name }}</div>
-        <div v-if="currentHolder === index" class="potato">
-          🥔
-        </div>
-      </div>
-    </div>
-    
-    <div v-if="showResult" class="result-overlay">
-      <div class="result-content">
-        <h3>Selected Participant</h3>
-        <div class="winner-name">{{ winner }}</div>
-        <p>will start today's standup</p>
+        <div v-if="currentHolder === index" class="potato">🥔</div>
       </div>
     </div>
   </div>
@@ -151,8 +105,9 @@ onUnmounted(() => {
 
 <style scoped>
 .hot-potato-game {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  min-height: 100dvh;
+  padding: 4.5rem 1rem 2rem;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -328,68 +283,6 @@ onUnmounted(() => {
   100% { transform: scale(1.05); }
 }
 
-.result-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.8);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  animation: fadeIn 0.5s ease-out;
-}
-
-.result-content {
-  background: rgba(255, 255, 255, 0.95);
-  color: #333;
-  padding: 3rem;
-  border-radius: 20px;
-  text-align: center;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(10px);
-  animation: scaleIn 0.5s ease-out;
-}
-
-.result-content h3 {
-  font-size: 2rem;
-  margin-bottom: 1rem;
-  color: #667eea;
-}
-
-.winner-name {
-  font-size: 3rem;
-  font-weight: bold;
-  color: #4ecdc4;
-  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.1);
-  margin-bottom: 0.5rem;
-}
-
-.result-content p {
-  font-size: 1.2rem;
-  margin: 0;
-  color: #666;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes scaleIn {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-/* Responsive design */
 @media (max-width: 768px) {
   .players-container {
     gap: 1rem;

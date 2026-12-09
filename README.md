@@ -1,48 +1,32 @@
-# standup-roller
+# Standup Roller
 
-This template should help get you started developing with Vue 3 in Vite.
+Picks who starts standup with a random mini-game. Deployed to GitHub Pages under `/standup-roller/` on every push to `master`.
 
-## Recommended IDE Setup
+## Flow
 
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
+1. Pick a team, untick anyone who's out.
+2. The dice roll a game (re-roll if you like).
+3. Play it; the winner opens standup.
 
-## Recommended Browser Setup
+## Changing people or teams
 
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd) 
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
+Edit [`src/lib/roster.ts`](src/lib/roster.ts). It's the only place the team lists live.
 
-## Type Support for `.vue` Imports in TS
+## Adding a game
 
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
+1. Create a component in `src/components/` that takes `participants: string[]` and emits
+   `winner-selected` with one of them. The app shows the final result screen, so don't add one in the game.
+2. Register it in [`src/lib/games.ts`](src/lib/games.ts).
+3. Use `useTimeouts()` from `src/lib/useTimeouts.ts` for delays, so leaving the game mid-reveal doesn't fire stale callbacks.
 
-## Customize configuration
+Shared helpers: `shuffle` / `pickRandom` / `randomInt` in `src/lib/random.ts`, colours in `src/lib/palette.ts`.
 
-See [Vite Configuration Reference](https://vite.dev/config/).
-
-## Project Setup
+## Development
 
 ```sh
 npm install
-```
-
-### Compile and Hot-Reload for Development
-
-```sh
-npm run dev
-```
-
-### Type-Check, Compile and Minify for Production
-
-```sh
-npm run build
-```
-
-### Lint with [ESLint](https://eslint.org/)
-
-```sh
-npm run lint
+npm run dev          # http://localhost:5173/standup-roller/
+npm test             # Vitest
+npm run lint:check   # ESLint without fixing (CI runs this)
+npm run build        # type-check + production build
 ```

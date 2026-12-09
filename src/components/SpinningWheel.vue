@@ -1,79 +1,68 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { colorAt } from '@/lib/palette'
+import { randomInt } from '@/lib/random'
+import { rotationToLandOn, sliceIndexAtPointer } from '@/lib/wheel'
+import { useTimeouts } from '@/lib/useTimeouts'
 
 const props = defineProps<{
-  participants?: string[]
-  onWinnerSelected: (winner: string) => void
+  participants: string[]
 }>()
+
+const emit = defineEmits<{
+  'winner-selected': [winner: string]
+}>()
+
+const later = useTimeouts()
 
 const isSpinning = ref(false)
 const rotation = ref(0)
-const showResult = ref(false)
-const winner = ref('')
+const winnerIndex = ref<number | null>(null)
 
-const names = props.participants || ['Alex', 'Casey', 'Robby', 'Sheila']
-const colors = ['#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4']
+const count = computed(() => props.participants.length)
+const sliceAngle = computed(() => 360 / count.value)
 
-const segmentAngle = 360 / names.length
-
-const getColor = (index: number) => colors[index % colors.length]
-
-/**
- * Which segment sits under the pointer (fixed at 12 o'clock).
- * Segments use transform rotate(i * sa) with origin at wheel center; segment 0 is the NW wedge,
- * so segment 0 starts at angle (360 - sa), not 0°. Equivalently:
- *   α = (360 - R)° CW from top = wheel angle at the pointer
- *   shifted = (α + sa) % 360  →  index = floor(shifted / sa)
- */
-const getWinnerIndexByAngle = () => {
-  const n = names.length
-  const sa = segmentAngle
-  const R = ((rotation.value % 360) + 360) % 360
-  const alpha = (360 - R) % 360
-  const shifted = (alpha + sa) % 360
-  return Math.floor(shifted / sa) % n
+const pointAt = (deg: number, radius = 100) => {
+  const rad = (deg * Math.PI) / 180
+  return `${(radius * Math.sin(rad)).toFixed(3)} ${(-radius * Math.cos(rad)).toFixed(3)}`
 }
 
-const spinWheel = () => {
-  if (isSpinning.value) return
+const slices = computed(() =>
+  props.participants.map((name, index) => {
+    const start = index * sliceAngle.value
+    const end = start + sliceAngle.value
+    const largeArc = sliceAngle.value > 180 ? 1 : 0
+    return {
+      name,
+      color: colorAt(index),
+      path: `M0 0 L${pointAt(start)} A100 100 0 ${largeArc} 1 ${pointAt(end)} Z`,
+      labelRotation: start + sliceAngle.value / 2 - 90,
+    }
+  }),
+)
 
+const labelSize = computed(() => (count.value > 8 ? 10 : 13))
+
+const spin = () => {
+  if (isSpinning.value || winnerIndex.value !== null || count.value === 0) return
   isSpinning.value = true
-  showResult.value = false
-
-  const n = names.length
-  const sa = 360 / n
-
-  const targetIndex = Math.floor(Math.random() * n)
-  const margin = 0.02 * sa
-  const shifted =
-    targetIndex * sa + margin + Math.random() * (sa - 2 * margin)
-
-  const alpha = (shifted - sa + 360) % 360
-  const RMod = (360 - alpha + 360) % 360
-
-  const current = rotation.value
-  const currentMod = ((current % 360) + 360) % 360
-  let delta = RMod - currentMod
-  if (delta <= 0) delta += 360
-
-  const spins = 5 + Math.floor(Math.random() * 5)
-  rotation.value = current + 360 * spins + delta
+  rotation.value = rotationToLandOn(
+    randomInt(count.value),
+    count.value,
+    rotation.value,
+    5 + randomInt(4),
+    Math.random(),
+  )
 }
 
-const onWheelTransitionEnd = (event: TransitionEvent) => {
-  if (event.propertyName !== 'transform') return
+const onSpinEnd = (event: TransitionEvent) => {
+  if (event.target !== event.currentTarget || event.propertyName !== 'transform') return
   if (!isSpinning.value) return
 
-  winner.value = names[getWinnerIndexByAngle()] || ''
-
-  setTimeout(() => {
-    // Pause so the wheel "stops", then reveal the winner modal.
-    isSpinning.value = false
-    showResult.value = true
-
-    // Notify parent once the modal is shown.
-    props.onWinnerSelected(winner.value)
-  }, 2000)
+  isSpinning.value = false
+  const index = sliceIndexAtPointer(rotation.value, count.value)
+  winnerIndex.value = index
+  later(() => emit('winner-selected', props.participants[index] ?? ''), 1800)
 }
 </script>
 
@@ -85,57 +74,63 @@ const onWheelTransitionEnd = (event: TransitionEvent) => {
     </div>
 
     <div class="wheel-container">
+      <div class="wheel-pointer"></div>
       <div
         class="wheel"
-        :class="{ spinning: isSpinning }"
+        :class="{ spinning: isSpinning, done: winnerIndex !== null }"
         :style="{ transform: `rotate(${rotation}deg)` }"
-        @click="spinWheel"
-        @transitionend="onWheelTransitionEnd"
+        @click="spin"
+        @transitionend="onSpinEnd"
       >
-        <div
-          v-for="(name, index) in names"
-          :key="name"
-          class="wheel-segment"
-          :data-index="index"
-          :style="{
-            backgroundColor: getColor(index),
-            transform: `rotate(${index * segmentAngle}deg)`,
-          }"
-        >
-          <span class="segment-text">{{ name }}</span>
-        </div>
+        <svg viewBox="-100 -100 200 200" role="img" aria-label="Wheel of participants">
+          <circle v-if="count === 1" r="100" :fill="slices[0]?.color" />
+          <template v-else>
+            <path
+              v-for="(slice, index) in slices"
+              :key="slice.name"
+              :d="slice.path"
+              :fill="slice.color"
+              class="slice"
+              :class="{ dimmed: winnerIndex !== null && winnerIndex !== index }"
+            />
+          </template>
+          <text
+            v-for="(slice, index) in slices"
+            :key="`label-${slice.name}`"
+            :transform="`rotate(${slice.labelRotation}) translate(58 0)`"
+            :font-size="labelSize"
+            class="slice-label"
+            :class="{ dimmed: winnerIndex !== null && winnerIndex !== index }"
+          >
+            {{ slice.name }}
+          </text>
+        </svg>
         <div class="wheel-center"></div>
       </div>
-
-      <div class="wheel-pointer"></div>
     </div>
 
-    <div v-if="showResult" class="result-overlay">
-      <div class="result-content">
-        <h3>Selected Participant</h3>
-        <div class="winner-name">{{ winner }}</div>
-        <p>will start today's standup</p>
-      </div>
-    </div>
+    <button class="spin-button" :disabled="isSpinning || winnerIndex !== null" @click="spin">
+      {{ isSpinning ? 'Spinning…' : 'Spin! 🎡' }}
+    </button>
   </div>
 </template>
 
 <style scoped>
 .spinning-wheel-game {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  min-height: 100dvh;
+  padding: 4.5rem 1rem 2rem;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   color: white;
-  position: relative;
 }
 
 .game-header {
   text-align: center;
-  margin-bottom: 2rem;
+  margin-bottom: 1.5rem;
 }
 
 .game-header h2 {
@@ -151,45 +146,52 @@ const onWheelTransitionEnd = (event: TransitionEvent) => {
 
 .wheel-container {
   position: relative;
-  margin: 2rem 0;
+  margin: 1rem 0 2rem;
 }
 
 .wheel {
-  width: 300px;
-  height: 300px;
+  width: min(380px, 80vw);
+  aspect-ratio: 1;
   border-radius: 50%;
   position: relative;
   cursor: pointer;
-  transition: transform 3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  transition: transform 4.5s cubic-bezier(0.17, 0.67, 0.12, 0.99);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
   border: 8px solid white;
-}
-
-.wheel.spinning {
-  cursor: not-allowed;
-}
-
-.wheel-segment {
-  position: absolute;
-  width: 50%;
-  height: 50%;
-  transform-origin: 100% 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0 0 0 100%;
   overflow: hidden;
+  background: white;
 }
 
-.segment-text {
-  position: absolute;
-  top: 20px;
-  left: 20px;
+.wheel svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.wheel.spinning,
+.wheel.done {
+  cursor: default;
+}
+
+.slice {
+  stroke: white;
+  stroke-width: 1;
+  transition: opacity 0.4s ease;
+}
+
+.slice-label {
+  fill: white;
   font-weight: bold;
-  font-size: 1.2rem;
-  color: white;
-  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
-  transform: rotate(45deg);
+  text-anchor: middle;
+  dominant-baseline: central;
+  paint-order: stroke;
+  stroke: rgba(0, 0, 0, 0.25);
+  stroke-width: 2px;
+  transition: opacity 0.4s ease;
+}
+
+.dimmed {
+  opacity: 0.25;
 }
 
 .wheel-center {
@@ -202,89 +204,42 @@ const onWheelTransitionEnd = (event: TransitionEvent) => {
   border-radius: 50%;
   transform: translate(-50%, -50%);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   border: 2px solid #333;
 }
 
 .wheel-pointer {
   position: absolute;
-  top: -10px;
+  top: -14px;
   left: 50%;
   width: 0;
   height: 0;
-  border-left: 15px solid transparent;
-  border-right: 15px solid transparent;
-  border-top: 30px solid #ffd700;
+  border-left: 16px solid transparent;
+  border-right: 16px solid transparent;
+  border-top: 34px solid #ffd700;
   transform: translateX(-50%);
-  z-index: 20;
+  z-index: 1;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
 }
 
-.result-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.8);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  animation: fadeIn 0.5s ease-out;
-}
-
-.result-content {
-  background: rgba(255, 255, 255, 0.95);
-  color: #333;
-  padding: 3rem;
-  border-radius: 20px;
-  text-align: center;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(10px);
-  animation: scaleIn 0.5s ease-out;
-}
-
-.result-content h3 {
-  font-size: 2rem;
-  margin-bottom: 1rem;
-  color: #667eea;
-}
-
-.winner-name {
-  font-size: 3rem;
-  font-weight: bold;
-  color: #4ecdc4;
-  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.1);
-  margin-bottom: 0.5rem;
-}
-
-.result-content p {
+.spin-button {
+  background: linear-gradient(45deg, #4ecdc4, #44a08d);
+  color: white;
+  border: none;
+  padding: 1rem 2.5rem;
   font-size: 1.2rem;
-  margin: 0;
-  color: #666;
+  font-weight: bold;
+  border-radius: 50px;
+  cursor: pointer;
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+  transition: transform 0.2s ease, opacity 0.2s ease;
 }
 
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+.spin-button:hover:not(:disabled) {
+  transform: translateY(-2px);
 }
 
-@keyframes scaleIn {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+.spin-button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 </style>

@@ -1,29 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { teams, type TeamId } from '@/lib/roster'
 
 const emit = defineEmits<{
-  'team-selected': [team: 'web' | 'mobile']
+  'team-selected': [team: TeamId]
 }>()
-
-const selectedTeam = ref<'web' | 'mobile' | null>(null)
-
-const teams = {
-  web: {
-    name: 'Web Team',
-    emoji: '🌐',
-    participants: ['Alex', 'Casey', 'Robby', 'Sheila', 'JT']
-  },
-  mobile: {
-    name: 'Mobile Team', 
-    emoji: '📱',
-    participants: ['Ted', 'Maria', 'Sheila', 'Garrison', 'Ryan']
-  }
-}
-
-const selectTeam = (team: 'web' | 'mobile') => {
-  selectedTeam.value = team
-  emit('team-selected', team)
-}
 </script>
 
 <template>
@@ -37,8 +17,7 @@ const selectTeam = (team: 'web' | 'mobile') => {
           v-for="(team, teamKey) in teams" 
           :key="teamKey"
           class="team-card"
-          :class="{ selected: selectedTeam === teamKey }"
-          @click="selectTeam(teamKey as 'web' | 'mobile')"
+          @click="emit('team-selected', teamKey)"
         >
           <div class="team-emoji">{{ team.emoji }}</div>
           <h3>{{ team.name }}</h3>
@@ -59,8 +38,8 @@ const selectTeam = (team: 'web' | 'mobile') => {
 
 <style scoped>
 .team-selector {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -111,13 +90,6 @@ p {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
 }
 
-.team-card.selected {
-  background: rgba(78, 205, 196, 0.2);
-  border-color: #4ecdc4;
-  transform: translateY(-5px);
-  box-shadow: 0 10px 30px rgba(78, 205, 196, 0.3);
-}
-
 .team-emoji {
   font-size: 4rem;
   margin-bottom: 1rem;
@@ -146,11 +118,6 @@ p {
   border: 1px solid rgba(255, 255, 255, 0.3);
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.team-card.selected .participant-tag {
-  background: rgba(78, 205, 196, 0.3);
-  border-color: #4ecdc4;
 }
 
 /* Responsive design */

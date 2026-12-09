@@ -1,68 +1,46 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted } from 'vue'
+import { games, type Game } from '@/lib/games'
+import { pickRandom } from '@/lib/random'
+import { teams, type TeamId } from '@/lib/roster'
+import { useTimeouts } from '@/lib/useTimeouts'
 
 const props = defineProps<{
-  team: 'web' | 'mobile' | null
-  participants: string[]
-  onGameSelected: (gameName: string, participants: string[]) => void
+  team: TeamId
 }>()
 
+const emit = defineEmits<{
+  'game-selected': [game: Game]
+}>()
+
+const presentParticipants = defineModel<string[]>('present', { required: true })
+
+const later = useTimeouts()
 const isRolling = ref(false)
-const selectedGame = ref('')
-const showProceedButton = ref(false)
-
-const allParticipants = computed(() => props.participants)
-const presentParticipants = ref([...props.participants])
-
-const games: Array<{ name: string; emoji: string; description: string }> = [
-  { name: 'Spinning Wheel of Fortune', emoji: '🎡', description: 'Spin the wheel and see who it lands on!' },
-  { name: 'Balloon Pop Challenge', emoji: '🎈', description: 'Pop balloons to reveal names - last one standing wins!' },
-  { name: 'Hot Potato', emoji: '🥔', description: 'Pass the potato around for 15 seconds or stop it early!' },
-  { name: 'Magic 8-Ball Shake', emoji: '🔮', description: 'Shake the mystical ball for your answer!' },
-  { name: 'Drawing Sticks', emoji: '🪵', description: 'Assign sticks to everyone and reveal who got the short one.' },
-  { name: 'Pong', emoji: '🏓', description: 'Hit the mystery blocks to reveal participants — first to 5 wins!' }
-]
+const selectedGame = ref<Game | null>(null)
 
 const toggleParticipant = (participant: string) => {
-  const index = presentParticipants.value.indexOf(participant)
-  if (index > -1) {
-    presentParticipants.value.splice(index, 1)
-  } else {
-    presentParticipants.value.push(participant)
-  }
+  presentParticipants.value = presentParticipants.value.includes(participant)
+    ? presentParticipants.value.filter((p) => p !== participant)
+    : teams[props.team].participants.filter(
+        (p) => p === participant || presentParticipants.value.includes(p),
+      )
 }
 
 const rollForGame = () => {
   isRolling.value = true
-  showProceedButton.value = false
-  
-  // Simulate rolling animation
-  setTimeout(() => {
-    const poolLength = games.length
-    const randomIndex = Math.floor(Math.random() * (poolLength > 0 ? poolLength : 1))
-    selectedGame.value = games[randomIndex]?.name ?? ''
+  later(() => {
+    selectedGame.value = pickRandom(games) ?? null
     isRolling.value = false
-    showProceedButton.value = true
   }, 2000)
 }
 
 const proceedToGame = () => {
-  if (presentParticipants.value.length === 0) {
-    alert('Please make sure at least one person is present!')
-    return
-  }
-  props.onGameSelected(selectedGame.value as string, presentParticipants.value as string[])
+  if (!selectedGame.value || presentParticipants.value.length === 0) return
+  emit('game-selected', selectedGame.value)
 }
 
-onMounted(() => {
-  // Reset participants when component mounts with new team data
-  presentParticipants.value = [...props.participants]
-  
-  // Auto-roll when component mounts
-  setTimeout(() => {
-    rollForGame()
-  }, 500)
-})
+onMounted(() => later(rollForGame, 500))
 </script>
 
 <template>
@@ -72,8 +50,8 @@ onMounted(() => {
       <p>The dice will choose which exciting game we'll play today...</p>
       
       <!-- Team Display -->
-      <div v-if="props.team" class="team-display">
-        <h3>{{ props.team === 'web' ? '🌐 Web Team' : '📱 Mobile Team' }}</h3>
+      <div class="team-display">
+        <h3>{{ teams[team].emoji }} {{ teams[team].name }}</h3>
       </div>
       
       <!-- Participant Management -->
@@ -81,7 +59,7 @@ onMounted(() => {
         <h3>👥 Who's present today?</h3>
         <div class="checkbox-list">
           <label 
-            v-for="participant in allParticipants" 
+            v-for="participant in teams[team].participants"
             :key="participant"
             class="checkbox-item"
           >
@@ -107,11 +85,11 @@ onMounted(() => {
         
         <div v-else-if="selectedGame" class="game-result">
           <div class="selected-game">
-            <h3>{{ games.find(g => g.name === selectedGame)?.emoji }} {{ selectedGame }}</h3>
-            <p>{{ games.find(g => g.name === selectedGame)?.description }}</p>
+            <h3>{{ selectedGame.emoji }} {{ selectedGame.name }}</h3>
+            <p>{{ selectedGame.description }}</p>
           </div>
-          
-          <div v-if="showProceedButton" class="button-group">
+
+          <div class="button-group">
             <button 
               @click="rollForGame"
               class="reroll-button"
@@ -134,8 +112,9 @@ onMounted(() => {
 
 <style scoped>
 .game-selector {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  min-height: 100dvh;
+  padding: 4.5rem 1rem 2rem;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -337,6 +316,12 @@ p {
   transform: translateY(0);
 }
 
+.proceed-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
 @keyframes bounce {
   0% { transform: translateY(0); }
   100% { transform: translateY(-20px); }
@@ -355,19 +340,6 @@ p {
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-@keyframes slideDown {
-  from {
-    opacity: 0;
-    transform: translateY(-20px);
-    max-height: 0;
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-    max-height: 500px;
   }
 }
 

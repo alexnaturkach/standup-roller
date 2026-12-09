@@ -22,6 +22,8 @@ jobs:
           cache: npm
 
       - run: npm ci
+      - run: npm run lint:check
+      - run: npm test
       - run: npm run build
 
       - name: Publish to gh-pages branch

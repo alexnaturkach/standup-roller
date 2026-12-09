@@ -1,83 +1,52 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref } from 'vue'
+import { colorAt } from '@/lib/palette'
+import { shuffle } from '@/lib/random'
+import { useTimeouts } from '@/lib/useTimeouts'
 
 const props = defineProps<{
-  participants?: string[]
+  participants: string[]
 }>()
 
 const emit = defineEmits<{
   'winner-selected': [winner: string]
 }>()
 
-const participantNames = props.participants || ['Alex', 'Casey', 'Robby', 'Sheila']
+const later = useTimeouts()
+
 const balloons = ref(
-  participantNames.map((name, index) => ({
-    name,
-    color: ['#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4'][index],
-    popped: false,
+  shuffle(props.participants).map((name, index) => ({
     id: index,
+    name,
+    color: colorAt(index),
+    popped: false,
     revealed: false,
   })),
 )
 
-const gameStarted = ref(false)
-const showResult = ref(false)
 const winner = ref('')
-const poppedCount = ref(0)
+const remainingCount = computed(() => balloons.value.filter((b) => !b.popped).length)
 
-const startGame = () => {
-  gameStarted.value = true
-  showResult.value = false
-  poppedCount.value = 0
-
-  // Shuffle the participant names for this game
-  const shuffledNames = [...participantNames].sort(() => Math.random() - 0.5)
-
-  // Update existing balloons with shuffled names
-  balloons.value.forEach((balloon, index) => {
-    balloon.name = shuffledNames[index] || ''
-    balloon.popped = false
-    balloon.revealed = false
-  })
+const finishIfOneLeft = () => {
+  if (winner.value || remainingCount.value > 1) return
+  const last = balloons.value.find((b) => !b.popped)
+  if (!last) return
+  last.revealed = true
+  winner.value = last.name
+  later(() => emit('winner-selected', last.name), 2200)
 }
 
 const popBalloon = (balloonId: number) => {
+  if (winner.value) return
   const balloon = balloons.value.find((b) => b.id === balloonId)
   if (!balloon || balloon.popped) return
 
   balloon.popped = true
   balloon.revealed = true
-  poppedCount.value++
-
-  // Check if this is the last balloon
-  if (poppedCount.value === balloons.value.length - 1) {
-    // Find the remaining balloon and reveal it
-    const remainingBalloon = balloons.value.find((b) => !b.popped)
-    if (remainingBalloon) {
-      remainingBalloon.revealed = true
-      winner.value = remainingBalloon.name
-
-      setTimeout(() => {
-        showResult.value = true
-
-        setTimeout(() => {
-          emit('winner-selected', winner.value)
-        }, 2000)
-      }, 1000)
-    }
-  }
+  finishIfOneLeft()
 }
 
-const getRemainingCount = () => {
-  return balloons.value.filter((b) => !b.popped).length
-}
-
-// Auto-start the game when component mounts
-onMounted(() => {
-  setTimeout(() => {
-    startGame()
-  }, 1000) // Small delay to let the component fully render
-})
+finishIfOneLeft()
 </script>
 
 <template>
@@ -85,9 +54,9 @@ onMounted(() => {
     <div class="game-header">
       <h2>🎈 Balloon Pop Challenge</h2>
       <p>Click the balloons to pop them and reveal the names! The last balloon standing wins!</p>
-      <div v-if="!showResult" class="game-status">
+      <div v-if="!winner" class="game-status">
         <p class="remaining-count">
-          {{ getRemainingCount() }} balloon{{ getRemainingCount() !== 1 ? 's' : '' }} remaining
+          {{ remainingCount }} balloon{{ remainingCount !== 1 ? 's' : '' }} remaining
         </p>
         <p class="instruction">Click a balloon to pop it!</p>
       </div>
@@ -98,18 +67,11 @@ onMounted(() => {
         v-for="balloon in balloons"
         :key="balloon.id"
         class="balloon-wrapper"
-        :class="{
-          clickable: !balloon.popped,
-        }"
+        :class="{ clickable: !balloon.popped && !winner }"
         @click="popBalloon(balloon.id)"
       >
         <div class="balloon-string" :class="{ hidden: balloon.popped }"></div>
-        <div
-          class="balloon"
-          :class="{
-            popped: balloon.popped,
-          }"
-        >
+        <div class="balloon" :class="{ popped: balloon.popped, winner: balloon.name === winner }">
           <div class="balloon-body" :style="{ backgroundColor: balloon.color }">
             <span class="balloon-name">{{ balloon.revealed ? balloon.name : '?' }}</span>
           </div>
@@ -119,21 +81,14 @@ onMounted(() => {
         </div>
       </div>
     </div>
-
-    <div v-if="showResult" class="result-overlay">
-      <div class="result-content">
-        <h3>Selected Participant</h3>
-        <div class="winner-name">{{ winner }}</div>
-        <p>will start today's standup</p>
-      </div>
-    </div>
   </div>
 </template>
 
 <style scoped>
 .balloon-game {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  min-height: 100dvh;
+  padding: 4.5rem 1rem 2rem;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -214,6 +169,10 @@ onMounted(() => {
 
 .balloon-wrapper.clickable:hover .balloon {
   transform: scale(1.1);
+}
+
+.balloon.winner .balloon-body {
+  box-shadow: 0 0 0 4px #ffd700, 0 0 30px rgba(255, 215, 0, 0.8);
 }
 
 .balloon.popped {
@@ -352,72 +311,6 @@ onMounted(() => {
   }
 }
 
-.result-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.8);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  animation: fadeIn 0.5s ease-out;
-}
-
-.result-content {
-  background: rgba(255, 255, 255, 0.95);
-  color: #333;
-  padding: 3rem;
-  border-radius: 20px;
-  text-align: center;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(10px);
-  animation: scaleIn 0.5s ease-out;
-}
-
-.result-content h3 {
-  font-size: 2rem;
-  margin-bottom: 1rem;
-  color: #667eea;
-}
-
-.winner-name {
-  font-size: 3rem;
-  font-weight: bold;
-  color: #4ecdc4;
-  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.1);
-  margin-bottom: 0.5rem;
-}
-
-.result-content p {
-  font-size: 1.2rem;
-  margin: 0;
-  color: #666;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes scaleIn {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-/* Responsive design */
 @media (max-width: 768px) {
   .balloons-container {
     gap: 1rem;

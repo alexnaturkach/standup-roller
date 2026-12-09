@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { randomInt } from '@/lib/random'
+import { useTimeouts } from '@/lib/useTimeouts'
 
 const props = defineProps<{
-  participants?: string[]
+  participants: string[]
 }>()
 
 const emit = defineEmits<{
@@ -15,8 +17,9 @@ type Stick = {
   assignedTo: string | null
 }
 
-const participantNames = props.participants ?? ['Alex', 'Casey', 'Robby', 'Sheila']
-const shortStickIndex = Math.floor(Math.random() * Math.max(participantNames.length, 1))
+const later = useTimeouts()
+const participantNames = props.participants
+const shortStickIndex = randomInt(participantNames.length)
 
 const sticks = ref<Stick[]>(
   participantNames.map((_, index) => ({
@@ -26,7 +29,8 @@ const sticks = ref<Stick[]>(
   })),
 )
 
-const draggedStickId = ref<string | null>(null)
+// Set by dragging or by tapping a stick; touch screens don't support HTML5 drag-and-drop.
+const heldStickId = ref<string | null>(null)
 const isFinished = ref(false)
 const winner = ref('')
 
@@ -39,17 +43,35 @@ const getUnassignedSticks = computed(() => sticks.value.filter((stick) => stick.
 
 const onDragStart = (stickId: string) => {
   if (isFinished.value) return
-  draggedStickId.value = stickId
+  heldStickId.value = stickId
 }
 
 const onDragEnd = () => {
-  draggedStickId.value = null
+  heldStickId.value = null
 }
 
-const assignDraggedStickToParticipant = (participant: string) => {
-  if (isFinished.value || !draggedStickId.value) return
+const toggleHeldStick = (stickId: string) => {
+  if (isFinished.value) return
+  heldStickId.value = heldStickId.value === stickId ? null : stickId
+}
 
-  const incomingStick = sticks.value.find((stick) => stick.id === draggedStickId.value)
+const onParticipantTap = (participant: string) => {
+  const assigned = getAssignedStick(participant)
+  if (!heldStickId.value && assigned) {
+    toggleHeldStick(assigned.id)
+    return
+  }
+  if (assigned && assigned.id === heldStickId.value) {
+    heldStickId.value = null
+    return
+  }
+  assignHeldStickToParticipant(participant)
+}
+
+const assignHeldStickToParticipant = (participant: string) => {
+  if (isFinished.value || !heldStickId.value) return
+
+  const incomingStick = sticks.value.find((stick) => stick.id === heldStickId.value)
   if (!incomingStick) return
 
   const currentStickForParticipant = getAssignedStick(participant)
@@ -60,7 +82,7 @@ const assignDraggedStickToParticipant = (participant: string) => {
   }
 
   incomingStick.assignedTo = participant
-  draggedStickId.value = null
+  heldStickId.value = null
   maybeFinishGame()
 }
 
@@ -74,9 +96,7 @@ const maybeFinishGame = () => {
   isFinished.value = true
   winner.value = shortStick.assignedTo
 
-  setTimeout(() => {
-    emit('winner-selected', winner.value)
-  }, 2000)
+  later(() => emit('winner-selected', winner.value), 2200)
 }
 </script>
 
@@ -84,7 +104,7 @@ const maybeFinishGame = () => {
   <div class="drawing-sticks-game">
     <div class="game-header">
       <h2>🪵 Drawing Sticks</h2>
-      <p>Drag one stick to each participant, then reveal who got the short one.</p>
+      <p>Drag (or tap) one stick to each participant, then reveal who got the short one.</p>
     </div>
 
     <div class="participants-row">
@@ -93,7 +113,9 @@ const maybeFinishGame = () => {
         :key="participant"
         class="participant-slot"
         @dragover.prevent
-        @drop.prevent="assignDraggedStickToParticipant(participant)"
+        :class="{ 'participant-slot--target': heldStickId && !isFinished }"
+        @drop.prevent="assignHeldStickToParticipant(participant)"
+        @click="onParticipantTap(participant)"
       >
         <div class="participant-name">{{ participant }}</div>
 
@@ -108,6 +130,7 @@ const maybeFinishGame = () => {
               short: getAssignedStick(participant)?.lengthType === 'short',
               covered: !isFinished,
               'stick-highlight': isFinished && getAssignedStick(participant)?.lengthType === 'short',
+              held: heldStickId === getAssignedStick(participant)?.id,
             }"
             draggable="true"
             @dragstart="onDragStart(getAssignedStick(participant)!.id)"
@@ -140,10 +163,15 @@ const maybeFinishGame = () => {
         >
           <div
             class="stick-card"
-            :class="{ short: stick.lengthType === 'short', covered: !isFinished }"
+            :class="{
+              short: stick.lengthType === 'short',
+              covered: !isFinished,
+              held: heldStickId === stick.id,
+            }"
             draggable="true"
             @dragstart="onDragStart(stick.id)"
             @dragend="onDragEnd"
+            @click="toggleHeldStick(stick.id)"
           >
             <div
               v-if="!isFinished"
@@ -164,15 +192,15 @@ const maybeFinishGame = () => {
 
 <style scoped>
 .drawing-sticks-game {
-  width: 100vw;
-  min-height: 100vh;
+  width: 100%;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   color: white;
-  padding: 2rem;
+  padding: 4.5rem 2rem 2rem;
   box-sizing: border-box;
   user-select: none;
   -webkit-user-select: none;
@@ -314,6 +342,16 @@ const maybeFinishGame = () => {
 /* Short stick: offset down so the cover’s bottom lines up with long-stick covers when rows are top-aligned. */
 .stick-cover--short {
   bottom: calc(-5px - (120px - var(--stick-length)));
+}
+
+.held {
+  outline: 3px solid #ffd700;
+  outline-offset: 4px;
+}
+
+.participant-slot--target {
+  cursor: pointer;
+  border-color: rgba(255, 215, 0, 0.7);
 }
 
 .stick-highlight {

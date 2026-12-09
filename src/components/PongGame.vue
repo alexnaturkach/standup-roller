@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, reactive } from 'vue'
+import { colorAt } from '@/lib/palette'
+import { shuffle } from '@/lib/random'
+import { useTimeouts } from '@/lib/useTimeouts'
 
 const props = defineProps<{
-  participants?: string[]
+  participants: string[]
 }>()
 
 const emit = defineEmits<{
@@ -23,16 +26,12 @@ const COLS = 7
 const BLOCKS_PER_PERSON = 7
 const REVEAL_MS = 1800
 const BASE_SPEED = 6
-
-const COLORS = [
-  '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4',
-  '#F7DC6F', '#BB8FCE', '#F0A500', '#58D68D',
-  '#EC407A', '#26C6DA', '#FFA726', '#AB47BC',
-]
+const MAX_SPEED = 16
 
 // ── State ──────────────────────────────────────────────────────────────────
 const canvas = ref<HTMLCanvasElement | null>(null)
-const allNames = props.participants ?? ['Alex', 'Casey', 'Robby', 'Sheila']
+const allNames = props.participants
+const later = useTimeouts()
 
 const scores = reactive<Record<string, number>>(
   Object.fromEntries(allNames.map(n => [n, 0]))
@@ -40,8 +39,6 @@ const scores = reactive<Record<string, number>>(
 const winTarget = ref(5)
 const activeNames = ref<string[]>([...allNames])
 const phase = ref<'idle' | 'playing' | 'paused' | 'done'>('idle')
-const winnerName = ref('')
-const showResult = ref(false)
 const overlayMsg = ref('')
 
 // ── Mutable game objects ───────────────────────────────────────────────────
@@ -64,17 +61,10 @@ const buildBlocks = () => {
   const n = activeNames.value.length
   const bw = (CW - BLK_GAP * (COLS + 1)) / COLS
 
-  // Each participant gets BLOCKS_PER_PERSON blocks; shuffle all assignments
-  const assignments: number[] = []
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < BLOCKS_PER_PERSON; j++) assignments.push(i)
-  }
-  for (let i = assignments.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    const tmp = assignments[i]!
-    assignments[i] = assignments[j]!
-    assignments[j] = tmp
-  }
+  // Each participant gets BLOCKS_PER_PERSON blocks, in random positions
+  const assignments = shuffle(
+    Array.from({ length: n * BLOCKS_PER_PERSON }, (_, i) => Math.floor(i / BLOCKS_PER_PERSON)),
+  )
 
   const rows = n // n rows × 7 cols = 7n total blocks
   blocks = []
@@ -172,11 +162,7 @@ const hitBlocks = (now: number) => {
 const endGame = (winner: string) => {
   phase.value = 'done'
   cancelAnimationFrame(raf)
-  winnerName.value = winner
-  setTimeout(() => {
-    showResult.value = true
-    setTimeout(() => emit('winner-selected', winner), 2000)
-  }, 600)
+  later(() => emit('winner-selected', winner), 2200)
 }
 
 const onBallLost = () => {
@@ -194,7 +180,7 @@ const onBallLost = () => {
 
   const nextTarget = winTarget.value === 5 ? 3 : winTarget.value
   overlayMsg.value = `🔥 Tiebreaker! ${tied.join(' vs ')} — first to ${nextTarget}!`
-  setTimeout(() => startRound(tied, nextTarget), 3000)
+  later(() => startRound(tied, nextTarget), 3000)
 }
 
 // ── Render ─────────────────────────────────────────────────────────────────
@@ -218,8 +204,7 @@ const draw = (now: number) => {
     const revealed = !b.hidden && now < b.revealEnd
     const name = activeNames.value[b.pIdx]
     if (!name) continue
-    const ci = allNames.indexOf(name) % COLORS.length
-    const blockColor = COLORS[ci] ?? '#FF6B6B'
+    const blockColor = colorAt(allNames.indexOf(name))
 
     c.fillStyle = revealed ? blockColor : '#252540'
     c.beginPath()
@@ -265,26 +250,7 @@ const draw = (now: number) => {
 }
 
 // ── Game loop ──────────────────────────────────────────────────────────────
-const loop = (now: number) => {
-  if (phase.value !== 'playing') return
-
-  const dt = Math.min((now - lastTs) / 16.67, 3)
-  lastTs = now
-
-  // Revealed blocks are destroyed once the reveal timer expires
-  for (const b of blocks) {
-    if (!b.hidden && now >= b.revealEnd) b.destroyed = true
-  }
-
-  // Speed scales with blocks destroyed: +1.5 per every 2 blocks
-  const destroyedCount = blocks.filter(b => b.destroyed).length
-  const targetSpeed = BASE_SPEED + (winTarget.value === 3 ? 0.8 : 0) + Math.floor(destroyedCount / 2) * 1.5
-  const curSpd = Math.sqrt(ball.vx ** 2 + ball.vy ** 2)
-  if (curSpd > 0.01) {
-    ball.vx = (ball.vx / curSpd) * targetSpeed
-    ball.vy = (ball.vy / curSpd) * targetSpeed
-  }
-
+const stepBall = (dt: number, now: number) => {
   ball.x += ball.vx * dt
   ball.y += ball.vy * dt
 
@@ -307,6 +273,41 @@ const loop = (now: number) => {
   }
 
   hitBlocks(now)
+}
+
+const loop = (now: number) => {
+  if (phase.value !== 'playing') return
+
+  const dt = Math.min((now - lastTs) / 16.67, 3)
+  lastTs = now
+
+  // Revealed blocks are destroyed once the reveal timer expires
+  for (const b of blocks) {
+    if (!b.hidden && now >= b.revealEnd) b.destroyed = true
+  }
+
+  // Speed scales with blocks destroyed: +1.5 per every 2 blocks
+  const destroyedCount = blocks.filter(b => b.destroyed).length
+  const targetSpeed = Math.min(
+    MAX_SPEED,
+    BASE_SPEED + (winTarget.value === 3 ? 0.8 : 0) + Math.floor(destroyedCount / 2) * 1.5,
+  )
+  const curSpd = Math.sqrt(ball.vx ** 2 + ball.vy ** 2)
+  if (curSpd > 0.01) {
+    ball.vx = (ball.vx / curSpd) * targetSpeed
+    ball.vy = (ball.vy / curSpd) * targetSpeed
+  }
+
+  // Move in steps no longer than the ball's radius so a fast ball can't skip over the paddle or a block.
+  const steps = Math.max(1, Math.ceil((targetSpeed * dt) / (BR / 2)))
+  for (let i = 0; i < steps && phase.value === 'playing'; i++) {
+    stepBall(dt / steps, now)
+  }
+  // A block hit inside stepBall may have ended the game
+  if (phase.value !== 'playing') {
+    draw(now)
+    return
+  }
 
   if (ball.y - BR > CH) {
     draw(now)
@@ -376,7 +377,7 @@ onUnmounted(() => {
               class="bar-fill"
               :style="{
                 width: `${Math.min(((scores[name] ?? 0) / winTarget) * 100, 100)}%`,
-                backgroundColor: COLORS[allNames.indexOf(name) % COLORS.length] ?? '#888',
+                backgroundColor: colorAt(allNames.indexOf(name)),
               }"
             />
           </div>
@@ -384,21 +385,13 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
-
-    <div v-if="showResult" class="result-overlay">
-      <div class="result-content">
-        <h3>Selected Participant</h3>
-        <div class="winner-name">{{ winnerName }}</div>
-        <p>will start today's standup</p>
-      </div>
-    </div>
   </div>
 </template>
 
 <style scoped>
 .pong-game {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: linear-gradient(160deg, #0d0d1a 0%, #1a1a2e 100%);
@@ -412,7 +405,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 1.5rem;
-  padding: 0.7rem 1.5rem;
+  padding: 0.7rem 8rem;
   flex-shrink: 0;
 }
 
@@ -591,54 +584,6 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.result-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.85);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  animation: fadeIn 0.4s ease-out;
-}
-
-.result-content {
-  background: linear-gradient(135deg, #1a1a2e, #16213e);
-  border: 2px solid #4ECDC4;
-  color: white;
-  padding: 3rem 4rem;
-  border-radius: 20px;
-  text-align: center;
-  box-shadow:
-    0 0 60px rgba(78, 205, 196, 0.3),
-    0 10px 30px rgba(0, 0, 0, 0.5);
-  animation: popIn 0.4s ease-out;
-}
-
-.result-content h3 {
-  font-size: 1.5rem;
-  color: #4ECDC4;
-  margin-bottom: 1rem;
-}
-
-.winner-name {
-  font-size: 3rem;
-  font-weight: bold;
-  color: #FFD700;
-  margin-bottom: 0.5rem;
-  text-shadow: 0 0 20px rgba(255, 215, 0, 0.5);
-}
-
-.result-content p {
-  font-size: 1.1rem;
-  opacity: 0.7;
-  margin: 0;
-}
-
 @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
-@keyframes popIn  {
-  from { opacity: 0; transform: scale(0.85) }
-  to   { opacity: 1; transform: scale(1) }
-}
 @keyframes pulse  { 0% { opacity: 1 } 100% { opacity: 0.6 } }
 </style>

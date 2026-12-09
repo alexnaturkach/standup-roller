@@ -2,106 +2,72 @@
 import { ref } from 'vue'
 import TeamSelector from './components/TeamSelector.vue'
 import GameSelector from './components/GameSelector.vue'
-import SpinningWheel from './components/SpinningWheel.vue'
-import BalloonPop from './components/BalloonPop.vue'
-import HotPotato from './components/HotPotato.vue'
-import Magic8Ball from './components/Magic8Ball.vue'
-import DrawingSticks from './components/DrawingSticks.vue'
-import PongGame from './components/PongGame.vue'
+import type { Game } from './lib/games'
+import { teams, type TeamId } from './lib/roster'
 
-type GameState = 'team-selection' | 'selecting' | 'playing' | 'finished'
-type GameType =
-  | 'Spinning Wheel of Fortune'
-  | 'Balloon Pop Challenge'
-  | 'Hot Potato'
-  | 'Magic 8-Ball Shake'
-  | 'Drawing Sticks'
-  | 'Pong'
-type TeamType = 'web' | 'mobile'
+type Phase = 'team-selection' | 'selecting' | 'playing' | 'finished'
 
-const gameState = ref<GameState>('team-selection')
-const selectedTeam = ref<TeamType | null>(null)
-const selectedGame = ref<GameType | null>(null)
+const phase = ref<Phase>('team-selection')
+const selectedTeam = ref<TeamId | null>(null)
+const presentParticipants = ref<string[]>([])
+const selectedGame = ref<Game | null>(null)
 const finalWinner = ref('')
-const showFinalResult = ref(false)
-const selectedParticipants = ref<string[]>([])
 
-const teams = {
-  web: ['Alex', 'Casey', 'Robby', 'Sheila', 'JT'],
-  mobile: ['Ted', 'Maria', 'Sheila', 'Garrison', 'Ryan']
-}
-
-const handleTeamSelected = (team: TeamType) => {
+const handleTeamSelected = (team: TeamId) => {
   selectedTeam.value = team
-  gameState.value = 'selecting'
+  presentParticipants.value = [...teams[team].participants]
+  phase.value = 'selecting'
 }
 
-const handleGameSelected = (gameName: string, participants: string[]) => {
-  selectedGame.value = gameName as GameType
-  selectedParticipants.value = participants
-  gameState.value = 'playing'
+const handleGameSelected = (game: Game) => {
+  selectedGame.value = game
+  phase.value = 'playing'
 }
 
 const handleWinnerSelected = (winner: string) => {
   finalWinner.value = winner
-  gameState.value = 'finished'
-  showFinalResult.value = true
+  phase.value = 'finished'
+}
+
+const goBack = () => {
+  phase.value = phase.value === 'playing' ? 'selecting' : 'team-selection'
 }
 
 const resetGame = () => {
-  gameState.value = 'team-selection'
+  phase.value = 'team-selection'
   selectedTeam.value = null
   selectedGame.value = null
   finalWinner.value = ''
-  showFinalResult.value = false
-}
-
-const getGameComponent = () => {
-  switch (selectedGame.value) {
-    case 'Spinning Wheel of Fortune':
-      return SpinningWheel
-    case 'Balloon Pop Challenge':
-      return BalloonPop
-    case 'Hot Potato':
-      return HotPotato
-    case 'Magic 8-Ball Shake':
-      return Magic8Ball
-    case 'Drawing Sticks':
-      return DrawingSticks
-    case 'Pong':
-      return PongGame
-    default:
-      return null
-  }
 }
 </script>
 
 <template>
   <div class="app">
-    <!-- Team Selection Phase -->
-    <TeamSelector 
-      v-if="gameState === 'team-selection'"
-      @team-selected="handleTeamSelected"
-    />
-    
-    <!-- Game Selection Phase -->
-    <GameSelector 
-      v-else-if="gameState === 'selecting'"
+    <button
+      v-if="phase === 'selecting' || phase === 'playing'"
+      class="back-button"
+      @click="goBack"
+    >
+      ← {{ phase === 'playing' ? 'Games' : 'Teams' }}
+    </button>
+
+    <TeamSelector v-if="phase === 'team-selection'" @team-selected="handleTeamSelected" />
+
+    <GameSelector
+      v-else-if="phase === 'selecting' && selectedTeam"
+      v-model:present="presentParticipants"
       :team="selectedTeam"
-      :participants="selectedTeam ? teams[selectedTeam] : []"
       @game-selected="handleGameSelected"
     />
-    
-    <!-- Game Playing Phase -->
-    <component 
-      v-else-if="gameState === 'playing' && selectedGame"
-      :is="getGameComponent()"
-      :participants="selectedParticipants"
+
+    <component
+      v-else-if="(phase === 'playing' || phase === 'finished') && selectedGame"
+      :is="selectedGame.component"
+      :participants="presentParticipants"
       @winner-selected="handleWinnerSelected"
     />
-    
-    <!-- Final Result Overlay -->
-    <div v-if="showFinalResult" class="final-result-overlay">
+
+    <div v-if="phase === 'finished'" class="final-result-overlay">
       <div class="final-result-content">
         <h1>Standup Participant Selected</h1>
         <div class="final-winner">{{ finalWinner }}</div>
@@ -116,11 +82,29 @@ const getGameComponent = () => {
 
 <style scoped>
 .app {
-  width: 100vw;
-  height: 100vh;
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
+  width: 100%;
+  min-height: 100dvh;
+}
+
+.back-button {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  z-index: 1000;
+  background: rgba(255, 255, 255, 0.18);
+  color: white;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  padding: 0.5rem 1rem;
+  font-size: 1rem;
+  font-weight: bold;
+  border-radius: 999px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background 0.2s ease;
+}
+
+.back-button:hover {
+  background: rgba(255, 255, 255, 0.3);
 }
 
 .final-result-overlay {

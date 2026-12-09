@@ -1,18 +1,25 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onUnmounted, ref } from 'vue'
+import { pickRandom } from '@/lib/random'
+import { useTimeouts } from '@/lib/useTimeouts'
 
 const props = defineProps<{
-  participants?: string[]
-  onWinnerSelected: (winner: string) => void
+  participants: string[]
 }>()
+
+const emit = defineEmits<{
+  'winner-selected': [winner: string]
+}>()
+
+const later = useTimeouts()
+let shakeInterval: number | undefined
+onUnmounted(() => clearInterval(shakeInterval))
 
 const isShaking = ref(false)
 const showResult = ref(false)
 const winner = ref<string>('')
 const ballRotation = ref(0)
 const particles = ref<Array<{ id: number; x: number; y: number; vx: number; vy: number; life: number }>>([])
-
-const names: string[] = props.participants ?? ['Alex', 'Casey', 'Robby', 'Sheila']
 
 const shakeBall = () => {
   if (isShaking.value) return
@@ -35,25 +42,19 @@ const shakeBall = () => {
   
   // Shake animation
   let shakeCount = 0
-  const shakeInterval = setInterval(() => {
+  shakeInterval = window.setInterval(() => {
     ballRotation.value += (Math.random() - 0.5) * 20
     shakeCount++
     
     if (shakeCount >= 20) {
       clearInterval(shakeInterval)
       
-      // Select winner
-      const pool = names.length > 0 ? names : ['']
-      const idx = Math.floor(Math.random() * pool.length)
-      winner.value = pool[idx] ?? ''
-      
-      setTimeout(() => {
+      winner.value = pickRandom(props.participants) ?? ''
+
+      later(() => {
         isShaking.value = false
         showResult.value = true
-        
-        setTimeout(() => {
-          props.onWinnerSelected(winner.value)
-        }, 2000)
+        later(() => emit('winner-selected', winner.value), 2200)
       }, 1000)
     }
   }, 100)
@@ -124,21 +125,14 @@ const shakeBall = () => {
         ✨
       </div>
     </div>
-    
-    <div v-if="showResult" class="result-overlay">
-      <div class="result-content">
-        <h3>Selected Participant</h3>
-        <div class="winner-name">{{ winner }}</div>
-        <p>will start today's standup</p>
-      </div>
-    </div>
   </div>
 </template>
 
 <style scoped>
 .magic-8ball-game {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  min-height: 100dvh;
+  padding: 4.5rem 1rem 2rem;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -288,64 +282,4 @@ const shakeBall = () => {
   100% { opacity: 1; }
 }
 
-.result-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.8);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  animation: fadeIn 0.5s ease-out;
-}
-
-.result-content {
-  background: rgba(255, 255, 255, 0.95);
-  color: #333;
-  padding: 3rem;
-  border-radius: 20px;
-  text-align: center;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(10px);
-  animation: scaleIn 0.5s ease-out;
-}
-
-.result-content h3 {
-  font-size: 2rem;
-  margin-bottom: 1rem;
-  color: #667eea;
-}
-
-.winner-name {
-  font-size: 3rem;
-  font-weight: bold;
-  color: #4ecdc4;
-  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.1);
-  margin-bottom: 0.5rem;
-}
-
-.result-content p {
-  font-size: 1.2rem;
-  margin: 0;
-  color: #666;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes scaleIn {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
 </style>
