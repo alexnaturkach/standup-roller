@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import Avatar from './ui/Avatar.vue'
+import GameFrame from './ui/GameFrame.vue'
+import Icon from './ui/Icon.vue'
+import { Flip, gsap } from '@/lib/motion'
 import { randomInt } from '@/lib/random'
 import { useTimeouts } from '@/lib/useTimeouts'
 
@@ -13,372 +17,384 @@ const emit = defineEmits<{
 
 type Stick = {
   id: string
-  lengthType: 'normal' | 'short'
+  short: boolean
   assignedTo: string | null
 }
 
 const later = useTimeouts()
-const participantNames = props.participants
-const shortStickIndex = randomInt(participantNames.length)
+const shortStickIndex = randomInt(props.participants.length)
 
 const sticks = ref<Stick[]>(
-  participantNames.map((_, index) => ({
+  props.participants.map((_, index) => ({
     id: `stick-${index}`,
-    lengthType: index === shortStickIndex ? 'short' : 'normal',
+    short: index === shortStickIndex,
     assignedTo: null,
   })),
 )
 
 // Set by dragging or by tapping a stick; touch screens don't support HTML5 drag-and-drop.
 const heldStickId = ref<string | null>(null)
-const isFinished = ref(false)
+const phase = ref<'drawing' | 'revealing' | 'done'>('drawing')
+const revealed = ref<string[]>([])
 const winner = ref('')
+const root = ref<HTMLElement | null>(null)
 
 const assignedCount = computed(() => sticks.value.filter((stick) => stick.assignedTo !== null).length)
+const pool = computed(() => sticks.value.filter((stick) => stick.assignedTo === null))
+const stickFor = (participant: string) => sticks.value.find((stick) => stick.assignedTo === participant) ?? null
 
-const getAssignedStick = (participant: string) =>
-  sticks.value.find((stick) => stick.assignedTo === participant) ?? null
-
-const getUnassignedSticks = computed(() => sticks.value.filter((stick) => stick.assignedTo === null))
-
-const onDragStart = (stickId: string) => {
-  if (isFinished.value) return
-  heldStickId.value = stickId
+const animateLayout = async (change: () => void) => {
+  const state = Flip.getState('.stick')
+  change()
+  await nextTick()
+  Flip.from(state, {
+    duration: 0.55,
+    ease: 'power3.inOut',
+    absolute: true,
+    zIndex: 10,
+    // Reset GSAP's transform cache too, or later tweens on these sticks re-apply Flip's offsets.
+    onComplete: () => gsap.set('.stick', { clearProps: 'transform' }),
+  })
 }
 
-const onDragEnd = () => {
-  heldStickId.value = null
-}
-
-const toggleHeldStick = (stickId: string) => {
-  if (isFinished.value) return
+const hold = (stickId: string | null) => {
+  if (phase.value !== 'drawing') return
   heldStickId.value = heldStickId.value === stickId ? null : stickId
 }
 
-const onParticipantTap = (participant: string) => {
-  const assigned = getAssignedStick(participant)
-  if (!heldStickId.value && assigned) {
-    toggleHeldStick(assigned.id)
-    return
-  }
-  if (assigned && assigned.id === heldStickId.value) {
+const assign = (participant: string) => {
+  if (phase.value !== 'drawing' || !heldStickId.value) return
+  const incoming = sticks.value.find((stick) => stick.id === heldStickId.value)
+  if (!incoming) return
+
+  animateLayout(() => {
+    const current = stickFor(participant)
+    if (current && current !== incoming) current.assignedTo = null
+    incoming.assignedTo = participant
     heldStickId.value = null
-    return
-  }
-  assignHeldStickToParticipant(participant)
+  }).then(maybeReveal)
 }
 
-const assignHeldStickToParticipant = (participant: string) => {
-  if (isFinished.value || !heldStickId.value) return
-
-  const incomingStick = sticks.value.find((stick) => stick.id === heldStickId.value)
-  if (!incomingStick) return
-
-  const currentStickForParticipant = getAssignedStick(participant)
-
-  // If participant already has a stick, send it back to the pool.
-  if (currentStickForParticipant) {
-    currentStickForParticipant.assignedTo = null
-  }
-
-  incomingStick.assignedTo = participant
-  heldStickId.value = null
-  maybeFinishGame()
+const onParticipantTap = (participant: string) => {
+  const assigned = stickFor(participant)
+  if (!heldStickId.value && assigned) return hold(assigned.id)
+  if (assigned && assigned.id === heldStickId.value) return hold(null)
+  assign(participant)
 }
 
-const maybeFinishGame = () => {
-  const allAssigned = sticks.value.every((stick) => stick.assignedTo !== null)
-  if (!allAssigned) return
+const maybeReveal = () => {
+  if (phase.value !== 'drawing' || sticks.value.some((stick) => stick.assignedTo === null)) return
+  const short = sticks.value.find((stick) => stick.short)
+  if (!short?.assignedTo || !root.value) return
+  phase.value = 'revealing'
+  winner.value = short.assignedTo
 
-  const shortStick = sticks.value.find((stick) => stick.lengthType === 'short')
-  if (!shortStick || !shortStick.assignedTo) return
+  // Long sticks first, the short straw last.
+  const order = [...props.participants].sort((a, b) => Number(a === winner.value) - Number(b === winner.value))
+  const q = gsap.utils.selector(root.value)
+  const tl = gsap.timeline({
+    delay: 0.4,
+    onComplete: () => {
+      phase.value = 'done'
+      later(() => emit('winner-selected', winner.value), 2000)
+    },
+  })
 
-  isFinished.value = true
-  winner.value = shortStick.assignedTo
+  order.forEach((name, i) => {
+    const isLast = i === order.length - 1
+    const card = q(`[data-person="${name}"]`)[0]
+    if (!card) return
+    const sleeve = card.querySelector('.stick__sleeve')
+    const stick = card.querySelector('.stick__wood')
+    const at = isLast ? '+=0.6' : i === 0 ? 0 : '+=0.15'
 
-  later(() => emit('winner-selected', winner.value), 2200)
+    if (isLast) {
+      tl.to(stick, { x: 3, duration: 0.05, repeat: 9, yoyo: true, ease: 'none' }, at)
+    }
+    tl.to(sleeve, { y: 120, autoAlpha: 0, duration: isLast ? 0.6 : 0.4, ease: 'power3.in' }, isLast ? '>' : at)
+      .fromTo(stick, { y: 0 }, { y: -14, duration: 0.25, ease: 'power2.out', yoyo: true, repeat: 1 }, '>-0.12')
+      .call(() => {
+        revealed.value.push(name)
+      }, [], '<')
+  })
+}
+
+const onDragStart = (stickId: string) => {
+  if (phase.value === 'drawing') heldStickId.value = stickId
 }
 </script>
 
 <template>
-  <div class="drawing-sticks-game">
-    <div class="game-header">
-      <h2>🪵 Drawing Sticks</h2>
-      <p>Drag (or tap) one stick to each participant, then reveal who got the short one.</p>
-    </div>
+  <GameFrame emoji="🪵" title="Drawing Sticks" subtitle="Hand everyone a stick (drag, or tap a stick then a person). Whoever ends up with the short straw opens standup.">
+    <template #status>
+      <span class="status">
+        <strong>{{ assignedCount }}</strong> / {{ participants.length }} handed out
+      </span>
+    </template>
 
-    <div class="participants-row">
-      <div
-        v-for="participant in participantNames"
-        :key="participant"
-        class="participant-slot"
-        @dragover.prevent
-        :class="{ 'participant-slot--target': heldStickId && !isFinished }"
-        @drop.prevent="assignHeldStickToParticipant(participant)"
-        @click="onParticipantTap(participant)"
-      >
-        <div class="participant-name">{{ participant }}</div>
-
+    <div ref="root" class="table">
+      <div class="people">
         <div
-          class="participant-stick-area"
-          :class="{ 'participant-stick-area--empty': !getAssignedStick(participant) }"
+          v-for="participant in participants"
+          :key="participant"
+          class="person"
+          :class="{
+            'person--target': heldStickId && phase === 'drawing',
+            'person--safe': revealed.includes(participant) && participant !== winner,
+            'person--winner': revealed.includes(participant) && participant === winner,
+          }"
+          :data-person="participant"
+          @dragover.prevent
+          @drop.prevent="assign(participant)"
+          @click="onParticipantTap(participant)"
         >
-          <div
-            v-if="getAssignedStick(participant)"
-            class="assigned-stick"
-            :class="{
-              short: getAssignedStick(participant)?.lengthType === 'short',
-              covered: !isFinished,
-              'stick-highlight': isFinished && getAssignedStick(participant)?.lengthType === 'short',
-              held: heldStickId === getAssignedStick(participant)?.id,
-            }"
-            draggable="true"
-            @dragstart="onDragStart(getAssignedStick(participant)!.id)"
-            @dragend="onDragEnd"
-          >
+          <Avatar :name="participant" :size="52" />
+          <span class="person__name">{{ participant }}</span>
+
+          <div class="person__slot">
             <div
-              v-if="!isFinished"
-              class="stick-cover"
-              :class="
-                getAssignedStick(participant)?.lengthType === 'short'
-                  ? 'stick-cover--short'
-                  : 'stick-cover--long'
-              "
+              v-if="stickFor(participant)"
+              class="stick"
+              :class="{
+                'stick--short': stickFor(participant)?.short,
+                'stick--held': heldStickId === stickFor(participant)?.id,
+              }"
+              :data-flip-id="stickFor(participant)?.id"
+              :draggable="phase === 'drawing'"
+              @dragstart="onDragStart(stickFor(participant)!.id)"
+              @dragend="heldStickId = null"
             >
-              👍
+              <span class="stick__inner">
+                <span class="stick__wood"></span>
+                <span class="stick__sleeve">?</span>
+              </span>
             </div>
+            <span v-else class="person__empty">Drop a stick</span>
           </div>
-          <div v-else class="drop-hint">Drop stick here</div>
+
+          <span class="person__result">
+            <template v-if="revealed.includes(participant)">
+              <template v-if="participant === winner">Short straw!</template>
+              <template v-else><Icon type="check" /> Safe</template>
+            </template>
+          </span>
         </div>
       </div>
-    </div>
 
-    <div class="sticks-pool">
-      <h3>Sticks</h3>
-      <div class="sticks-row">
-        <div
-          v-for="stick in getUnassignedSticks"
-          :key="stick.id"
-          class="stick-pool-slot"
-        >
+      <div class="bundle">
+        <span class="eyebrow">The bundle</span>
+        <div class="bundle__sticks">
           <div
-            class="stick-card"
-            :class="{
-              short: stick.lengthType === 'short',
-              covered: !isFinished,
-              held: heldStickId === stick.id,
-            }"
+            v-for="stick in pool"
+            :key="stick.id"
+            class="stick"
+            :class="{ 'stick--short': stick.short, 'stick--held': heldStickId === stick.id }"
+            :data-flip-id="stick.id"
             draggable="true"
             @dragstart="onDragStart(stick.id)"
-            @dragend="onDragEnd"
-            @click="toggleHeldStick(stick.id)"
+            @dragend="heldStickId = null"
+            @click="hold(stick.id)"
           >
-            <div
-              v-if="!isFinished"
-              class="stick-cover"
-              :class="stick.lengthType === 'short' ? 'stick-cover--short' : 'stick-cover--long'"
-            >
-              👍
-            </div>
+            <span class="stick__inner">
+              <span class="stick__wood"></span>
+              <span class="stick__sleeve">?</span>
+            </span>
           </div>
+          <span v-if="!pool.length" class="bundle__empty">All handed out</span>
         </div>
       </div>
-      <p class="assignment-status">
-        {{ assignedCount }} / {{ participantNames.length }} assigned
-      </p>
     </div>
-  </div>
+  </GameFrame>
 </template>
 
 <style scoped>
-.drawing-sticks-game {
-  width: 100%;
-  min-height: 100dvh;
+.status {
+  color: var(--text-dim);
+}
+
+.status strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.table {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  padding: 4.5rem 2rem 2rem;
-  box-sizing: border-box;
+  gap: 1.5rem;
+  width: 100%;
   user-select: none;
-  -webkit-user-select: none;
 }
 
-.game-header {
-  text-align: center;
-  margin-bottom: 2rem;
-}
-
-.game-header h2 {
-  font-size: 2.4rem;
-  margin-bottom: 0.6rem;
-}
-
-.game-header p {
-  font-size: 1.1rem;
-  opacity: 0.9;
-  margin: 0;
-}
-
-.participants-row {
-  width: min(1200px, 95vw);
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 1rem;
-  margin-bottom: 2rem;
-}
-
-.participant-slot {
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 14px;
-  padding: 0.8rem;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.participant-name {
-  font-weight: 700;
-  margin-bottom: 0.75rem;
-}
-
-/* Fixed height so grid row size does not jump when more participants get sticks (long vs short). */
-.participant-stick-area {
-  width: 100%;
-  min-height: 200px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  flex-shrink: 0;
-}
-
-.participant-stick-area--empty {
-  justify-content: center;
-}
-
-.drop-hint {
-  font-size: 0.9rem;
-  opacity: 0.75;
-  text-align: center;
-}
-
-.sticks-pool {
-  width: min(1200px, 95vw);
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  padding: 1rem;
-}
-
-.sticks-pool h3 {
-  margin: 0 0 0.8rem 0;
-  text-align: center;
-}
-
-.sticks-row {
+.people {
   display: flex;
   flex-wrap: wrap;
-  gap: 7rem;
   justify-content: center;
-  align-items: flex-start;
-  /* Same height whether the pool has long sticks, a short stick, or one short stick left. */
-  min-height: 200px;
+  gap: 1rem;
 }
 
-/* Fixed width keeps sticks centered in each column; top-align so short and long share the same top edge. */
-.stick-pool-slot {
+.person {
+  width: 132px;
+  padding: 1rem 0.5rem 0.8rem;
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02));
+  box-shadow: inset 0 0 0 1px var(--stroke), var(--shadow-md);
+  transition:
+    box-shadow 0.3s ease,
+    transform 0.4s var(--ease-spring),
+    opacity 0.4s ease;
+}
+
+.person--target {
+  cursor: pointer;
+  box-shadow: inset 0 0 0 2px rgba(255, 206, 116, 0.6), var(--shadow-md);
+}
+
+.person--target:hover {
+  transform: translateY(-4px);
+}
+
+.person--safe {
+  opacity: 0.55;
+}
+
+.person--winner {
+  transform: translateY(-6px) scale(1.05);
+  box-shadow:
+    inset 0 0 0 2px var(--banana),
+    0 0 50px -8px rgba(255, 206, 116, 0.7);
+}
+
+.person__name {
+  font-weight: 700;
+}
+
+.person__slot {
+  height: 150px;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  width: 72px;
-  min-height: 200px;
-  flex: 0 0 auto;
+  padding-top: 6px;
 }
 
-.stick-card,
-.assigned-stick {
-  --stick-length: 120px;
-  width: 20px;
-  height: var(--stick-length);
-  background: linear-gradient(180deg, #d4a574, #b8956a);
-  border-radius: 999px;
-  border: 2px solid #9a7349;
+.person__empty {
+  margin-top: 40px;
+  font-size: 0.8rem;
+  color: var(--text-faint);
+  padding: 6px 10px;
+  border: 1px dashed var(--stroke-strong);
+  border-radius: var(--radius-sm);
+}
+
+.person__result {
+  height: 1.4em;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--brand-green);
+}
+
+.person--winner .person__result {
+  color: var(--banana);
+}
+
+.bundle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 1rem 1.5rem 1.2rem;
+  min-width: min(560px, 100%);
+  border-radius: var(--radius-xl);
+  background: rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+}
+
+.bundle__sticks {
+  display: flex;
+  gap: 1.4rem;
+  min-height: 146px;
+  align-items: flex-start;
+}
+
+.bundle__empty {
+  align-self: center;
+  color: var(--text-faint);
+}
+
+/* Every stick shows the same 44px above its sleeve, so the short one can't be spotted. */
+.stick {
   position: relative;
+  width: 46px;
+  height: 140px;
   cursor: grab;
 }
 
-.stick-card.short,
-.assigned-stick.short {
-  --stick-length: 90px;
-}
-
-.stick-card:active,
-.assigned-stick:active {
+.stick:active {
   cursor: grabbing;
 }
 
-.stick-cover {
+/* Lift lives on an inner element: the outer one is moved by Flip and GSAP. */
+.stick__inner {
   position: absolute;
-  left: -50%;
+  inset: 0;
+  transition:
+    transform 0.35s var(--ease-spring),
+    filter 0.3s ease;
+}
+
+.stick--held .stick__inner {
+  transform: translateY(-12px) rotate(-4deg);
+  filter: drop-shadow(0 0 14px rgba(255, 206, 116, 0.8));
+}
+
+.stick__wood {
+  position: absolute;
+  left: 14px;
+  top: 0;
+  width: 18px;
+  height: 140px;
+  border-radius: 9px 9px 4px 4px;
+  background:
+    repeating-linear-gradient(180deg, transparent 0 9px, rgba(120, 70, 20, 0.18) 9px 10px),
+    linear-gradient(90deg, #a8692e, #e8b97f 45%, #c58546);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35);
+}
+
+.stick--short .stick__wood {
+  height: 96px;
+}
+
+.stick__sleeve {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 46px;
+  height: 96px;
+  border-radius: 14px 14px 10px 10px;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
-  font-size: 48px;
-  line-height: 1;
-  overflow: hidden;
-  transform: translateX(-50%) scale(1.5);
-  transform-origin: bottom center;
+  font-weight: 800;
+  font-size: 1.2rem;
+  color: rgba(255, 255, 255, 0.55);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.12), transparent 40%, rgba(0, 0, 0, 0.25)),
+    linear-gradient(180deg, #2b4a80, #132544);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.15),
+    0 10px 20px -8px rgba(0, 0, 0, 0.6);
 }
 
-/* Long sticks: cover sits on the bottom edge of the stick (same as pool + participant columns). */
-.stick-cover--long {
-  bottom: -5px;
-}
-
-/* Short stick: offset down so the cover’s bottom lines up with long-stick covers when rows are top-aligned. */
-.stick-cover--short {
-  bottom: calc(-5px - (120px - var(--stick-length)));
-}
-
-.held {
-  outline: 3px solid #ffd700;
-  outline-offset: 4px;
-}
-
-.participant-slot--target {
-  cursor: pointer;
-  border-color: rgba(255, 215, 0, 0.7);
-}
-
-.stick-highlight {
-  animation: stickPop 1s ease-in-out;
-  border-color: #ffd700;
-  box-shadow: 0 0 12px 4px rgba(255, 215, 0, 0.6);
-}
-
-@keyframes stickPop {
-  0%   { transform: scale(1); }
-  40%  { transform: scale(1.6); }
-  100% { transform: scale(1); }
-}
-
-.assignment-status {
-  text-align: center;
-  margin: 0.8rem 0 0 0;
-  font-weight: 700;
-}
-
-@media (max-width: 700px) {
-  .game-header h2 {
-    font-size: 1.9rem;
-  }
-
-  .participants-row {
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+@media (max-width: 640px) {
+  .table {
+    zoom: 0.72;
   }
 }
 </style>

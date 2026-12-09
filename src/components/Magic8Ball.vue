@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
+import AppButton from './ui/AppButton.vue'
+import GameFrame from './ui/GameFrame.vue'
+import { gsap } from '@/lib/motion'
 import { pickRandom } from '@/lib/random'
 import { useTimeouts } from '@/lib/useTimeouts'
 
@@ -12,274 +15,241 @@ const emit = defineEmits<{
 }>()
 
 const later = useTimeouts()
-let shakeInterval: number | undefined
-onUnmounted(() => clearInterval(shakeInterval))
 
-const isShaking = ref(false)
-const showResult = ref(false)
-const winner = ref<string>('')
-const ballRotation = ref(0)
-const particles = ref<Array<{ id: number; x: number; y: number; vx: number; vy: number; life: number }>>([])
+const root = ref<HTMLElement | null>(null)
+const phase = ref<'idle' | 'shaking' | 'revealed'>('idle')
+const winner = ref('')
+let idle: gsap.core.Timeline | null = null
+let shake: gsap.core.Timeline | null = null
+
+const answerSize = (name: string) => (name.length > 7 ? 15 : name.length > 5 ? 18 : 22)
 
 const shakeBall = () => {
-  if (isShaking.value) return
-  
-  isShaking.value = true
-  showResult.value = false
-  particles.value = []
-  
-  // Create particles
-  for (let i = 0; i < 20; i++) {
-    particles.value.push({
-      id: i,
-      x: Math.random() * window.innerWidth,
-      y: Math.random() * window.innerHeight,
-      vx: (Math.random() - 0.5) * 10,
-      vy: (Math.random() - 0.5) * 10,
-      life: 1
-    })
-  }
-  
-  // Shake animation
-  let shakeCount = 0
-  shakeInterval = window.setInterval(() => {
-    ballRotation.value += (Math.random() - 0.5) * 20
-    shakeCount++
-    
-    if (shakeCount >= 20) {
-      clearInterval(shakeInterval)
-      
-      winner.value = pickRandom(props.participants) ?? ''
+  if (phase.value !== 'idle' || !root.value) return
+  phase.value = 'shaking'
+  winner.value = pickRandom(props.participants) ?? ''
 
-      later(() => {
-        isShaking.value = false
-        showResult.value = true
-        later(() => emit('winner-selected', winner.value), 2200)
-      }, 1000)
-    }
-  }, 100)
-  
-  // Animate particles
-  const animateParticles = () => {
-    particles.value.forEach(particle => {
-      particle.x += particle.vx
-      particle.y += particle.vy
-      particle.life -= 0.02
-      particle.vx *= 0.98
-      particle.vy *= 0.98
+  const q = gsap.utils.selector(root.value)
+  idle?.pause()
+
+  shake = gsap.timeline({ onComplete: () => later(() => emit('winner-selected', winner.value), 2300) })
+
+  // Violent shake that decays
+  const steps = 18
+  for (let i = 0; i < steps; i++) {
+    const strength = 1 - i / steps
+    shake.to(q('.ball'), {
+      x: gsap.utils.random(-34, 34) * strength,
+      y: gsap.utils.random(-22, 22) * strength,
+      rotation: gsap.utils.random(-24, 24) * strength,
+      duration: 0.07 + i * 0.004,
+      ease: 'sine.inOut',
     })
-    
-    particles.value = particles.value.filter(p => p.life > 0)
-    
-    if (particles.value.length > 0) {
-      requestAnimationFrame(animateParticles)
-    }
   }
-  
-  animateParticles()
+  shake
+    .to(q('.ball'), { x: 0, y: 0, rotation: 0, duration: 0.5, ease: 'elastic.out(1, 0.4)' })
+    .to(q('.ball-shadow'), { scaleX: 1, autoAlpha: 0.6, duration: 0.3 }, '<')
+    // Turn the ball: the 8 rolls up and away, the window rolls in from below
+    .addLabel('turn', '-=0.2')
+    .to(q('.face-eight'), { yPercent: -150, scale: 0.55, autoAlpha: 0, duration: 0.65, ease: 'power3.in' }, 'turn')
+    .fromTo(
+      q('.face-window'),
+      { yPercent: 150, scale: 0.55, autoAlpha: 0 },
+      { yPercent: 0, scale: 1, autoAlpha: 1, duration: 0.75, ease: 'power3.out' },
+      'turn+=0.35',
+    )
+    .fromTo(q('.gloss'), { yPercent: 0 }, { yPercent: -18, duration: 0.6, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 'turn')
+    // The answer drifts up out of the murk
+    .call(() => {
+      phase.value = 'revealed'
+    }, [], 'turn+=0.9')
+    .fromTo(
+      q('.die'),
+      { scale: 0.25, rotation: -50, autoAlpha: 0, filter: 'blur(10px)' },
+      { scale: 1, rotation: 0, autoAlpha: 1, filter: 'blur(0px)', duration: 1.8, ease: 'expo.out' },
+      'turn+=0.9',
+    )
+    .fromTo(q('.bubble'), { y: 30, autoAlpha: 0 }, { y: -60, autoAlpha: 0.7, duration: 1.4, stagger: 0.1, ease: 'power1.out' }, 'turn+=0.9')
+    .to(q('.bubble'), { autoAlpha: 0, duration: 0.4 }, '>-0.3')
 }
+
+const onKeydown = (event: KeyboardEvent) => {
+  if (event.key === ' ' && !(event.target instanceof HTMLButtonElement)) {
+    event.preventDefault()
+    shakeBall()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  if (!root.value) return
+  const q = gsap.utils.selector(root.value)
+  idle = gsap
+    .timeline({ repeat: -1, yoyo: true, defaults: { duration: 2.2, ease: 'sine.inOut' } })
+    .to(q('.ball'), { y: -14 })
+    .to(q('.ball-shadow'), { scaleX: 0.82, autoAlpha: 0.4 }, 0)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  idle?.kill()
+  shake?.kill()
+})
 </script>
 
 <template>
-  <div class="magic-8ball-game">
-    <div class="game-header">
-      <h2>🔮 Magic 8-Ball Shake</h2>
-      <p>Shake the mystical ball and let it reveal who goes first!</p>
-      <button 
-        v-if="!isShaking && !showResult" 
-        @click="shakeBall"
-        class="shake-button"
-      >
-        Shake the Ball! ✨
-      </button>
-    </div>
-    
-    <div class="ball-container">
-      <div 
-        class="magic-ball"
-        :class="{ shaking: isShaking }"
-        :style="{ transform: `rotate(${ballRotation}deg)` }"
-      >
-        <div class="ball-surface">
-          <div class="ball-window">
-            <div v-if="!isShaking && !showResult" class="question-mark">?</div>
-            <div v-else-if="isShaking" class="shaking-text">Shaking...</div>
-            <div v-else class="answer-text">{{ winner }}</div>
-          </div>
+  <GameFrame emoji="🔮" title="Magic 8-Ball" subtitle="Ask the ball who should open standup. It is never wrong.">
+    <div ref="root" class="scene" :class="`scene--${phase}`" @click="shakeBall">
+      <div class="ball">
+        <div class="face-eight"><span>8</span></div>
+        <div class="face-window">
+          <div class="liquid"></div>
+          <span v-for="n in 6" :key="n" class="bubble" :style="{ left: `${18 + n * 10}%` }"></span>
+          <svg class="die" viewBox="0 0 120 108" aria-hidden="true">
+            <defs>
+              <linearGradient id="die-fill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#3d6bff" />
+                <stop offset="100%" stop-color="#1531a8" />
+              </linearGradient>
+            </defs>
+            <polygon points="60,104 4,8 116,8" fill="url(#die-fill)" stroke="#6f93ff" stroke-width="2" />
+            <text x="60" y="38" class="die__text" :font-size="answerSize(winner)">{{ winner }}</text>
+          </svg>
         </div>
-        
-        <div class="ball-base"></div>
+        <div class="gloss"></div>
       </div>
-      
-      <!-- Particles -->
-      <div 
-        v-for="particle in particles" 
-        :key="particle.id"
-        class="particle"
-        :style="{ 
-          left: particle.x + 'px',
-          top: particle.y + 'px',
-          opacity: particle.life
-        }"
-      >
-        ✨
-      </div>
+      <div class="ball-shadow"></div>
     </div>
-  </div>
+
+    <template #actions>
+      <AppButton size="lg" icon="lightning" :disabled="phase !== 'idle'" @click="shakeBall">
+        {{ phase === 'idle' ? 'Shake the ball' : phase === 'shaking' ? 'Shaking…' : 'The ball has spoken' }}
+      </AppButton>
+    </template>
+  </GameFrame>
 </template>
 
 <style scoped>
-.magic-8ball-game {
-  width: 100%;
-  min-height: 100dvh;
-  padding: 4.5rem 1rem 2rem;
+.scene {
+  --size: min(360px, 44vh, 78vw);
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%);
-  color: white;
-  position: relative;
-  overflow: hidden;
-}
-
-.game-header {
-  text-align: center;
-  margin-bottom: 2rem;
-  z-index: 10;
-}
-
-.game-header h2 {
-  font-size: 2.5rem;
-  margin-bottom: 1rem;
-  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);
-  background: linear-gradient(45deg, #FFD700, #FFA500);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-.game-header p {
-  font-size: 1.2rem;
-  opacity: 0.9;
-  margin-bottom: 1rem;
-}
-
-.shake-button {
-  background: linear-gradient(45deg, #8e44ad, #9b59b6);
-  color: white;
-  border: none;
-  padding: 1rem 2rem;
-  font-size: 1.2rem;
-  font-weight: bold;
-  border-radius: 50px;
   cursor: pointer;
-  transition: all 0.3s ease;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
-  animation: glow 2s infinite alternate;
+  padding-top: 20px;
 }
 
-.shake-button:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+.scene--shaking,
+.scene--revealed {
+  cursor: default;
 }
 
-.ball-container {
+.ball {
   position: relative;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 120%, rgba(120, 90, 255, 0.35), transparent 50%),
+    radial-gradient(circle at 35% 30%, #3a3f52 0%, #14161f 38%, #050608 75%);
+  box-shadow:
+    inset -18px -24px 50px rgba(0, 0, 0, 0.8),
+    inset 10px 10px 30px rgba(255, 255, 255, 0.06),
+    0 0 80px -10px rgba(140, 90, 255, 0.35);
+  will-change: transform;
+}
+
+.face-eight,
+.face-window {
+  position: absolute;
+  inset: 26%;
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.magic-ball {
-  width: 200px;
-  height: 200px;
+.face-eight {
+  background: radial-gradient(circle at 40% 35%, #ffffff, #dfe3ea 70%, #b9c0cc);
+  box-shadow: inset -4px -6px 12px rgba(0, 0, 0, 0.25);
+}
+
+.face-eight span {
+  font-size: calc(var(--size) * 0.3);
+  font-weight: 800;
+  color: #0b0d12;
+  line-height: 1;
+}
+
+.face-window {
+  inset: 22%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #0e1a4a 0%, #050a1e 70%);
+  box-shadow:
+    inset 0 0 0 6px #0a0b10,
+    inset 0 0 30px 8px rgba(0, 0, 0, 0.9);
+  visibility: hidden;
+}
+
+.liquid {
+  position: absolute;
+  inset: -30%;
+  background: conic-gradient(from 0deg, rgba(61, 107, 255, 0.25), transparent 30%, rgba(155, 107, 255, 0.25) 55%, transparent 80%);
+  filter: blur(14px);
+  animation: swirl 7s linear infinite;
+}
+
+.bubble {
+  position: absolute;
+  bottom: 12%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(160, 190, 255, 0.7);
+  visibility: hidden;
+}
+
+.die {
   position: relative;
-  transition: transform 0.1s ease;
+  width: 84%;
+  overflow: visible;
+  visibility: hidden;
+  filter: drop-shadow(0 0 12px rgba(61, 107, 255, 0.7));
 }
 
-.magic-ball.shaking {
-  animation: shake 0.1s infinite;
+.die__text {
+  fill: #ffffff;
+  font-weight: 800;
+  text-anchor: middle;
+  dominant-baseline: central;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
-.ball-surface {
-  width: 100%;
-  height: 100%;
-  background: radial-gradient(circle at 30% 30%, #1a1a1a, #000);
-  border-radius: 50%;
-  position: relative;
-  box-shadow: 
-    inset -20px -20px 50px rgba(0, 0, 0, 0.8),
-    inset 20px 20px 50px rgba(255, 255, 255, 0.1),
-    0 10px 30px rgba(0, 0, 0, 0.5);
-  border: 3px solid #333;
-}
-
-.ball-window {
+.gloss {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 80px;
-  height: 80px;
-  background: linear-gradient(45deg, #87CEEB, #4682B4);
+  top: 5%;
+  left: 18%;
+  width: 46%;
+  height: 28%;
   border-radius: 50%;
-  transform: translate(-50%, -50%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 
-    inset 0 0 20px rgba(0, 0, 0, 0.3),
-    0 0 20px rgba(135, 206, 235, 0.5);
-  border: 2px solid #4682B4;
-}
-
-.question-mark,
-.shaking-text,
-.answer-text {
-  font-size: 1.5rem;
-  font-weight: bold;
-  color: white;
-  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
-}
-
-.shaking-text {
-  animation: pulse 0.5s infinite alternate;
-}
-
-.ball-base {
-  position: absolute;
-  bottom: -20px;
-  left: 50%;
-  width: 120px;
-  height: 20px;
-  background: linear-gradient(45deg, #2c3e50, #34495e);
-  border-radius: 50%;
-  transform: translateX(-50%);
-  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
-}
-
-.particle {
-  position: absolute;
-  font-size: 1.5rem;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0));
+  transform: rotate(-18deg);
   pointer-events: none;
-  z-index: 5;
 }
 
-@keyframes shake {
-  0%, 100% { transform: translateX(0) translateY(0); }
-  25% { transform: translateX(-5px) translateY(-5px); }
-  50% { transform: translateX(5px) translateY(5px); }
-  75% { transform: translateX(-3px) translateY(3px); }
+.ball-shadow {
+  width: calc(var(--size) * 0.7);
+  height: 26px;
+  margin-top: 18px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(0, 0, 0, 0.7), transparent 70%);
+  opacity: 0.6;
 }
 
-@keyframes glow {
-  0% { box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2); }
-  100% { box-shadow: 0 4px 15px rgba(142, 68, 173, 0.5); }
+@keyframes swirl {
+  to { transform: rotate(360deg); }
 }
-
-@keyframes pulse {
-  0% { opacity: 0.5; }
-  100% { opacity: 1; }
-}
-
 </style>

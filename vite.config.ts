@@ -11,6 +11,10 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // ui-kit's package entry is one 2.8 MB bundle (Highcharts included); its icon SFCs ship in lib/
+      '@uikit-icons': fileURLToPath(
+        new URL('./node_modules/@pocketprep/ui-kit/lib/components/Icons', import.meta.url),
+      ),
     },
   },
 })

@@ -1,0 +1,102 @@
+@import '@pocketprep/ui-kit/fonts';
+
+@font-face {
+  font-family: 'Avenir Next';
+  font-style: normal;
+  font-weight: 800;
+  src: local('Avenir Next Heavy'), local('AvenirNext-Heavy');
+}
+
+:root {
+  background: var(--bg-0);
+  --bg-0: #060b14;
+  --bg-1: #0b1625;
+  --surface: rgba(255, 255, 255, 0.055);
+  --surface-strong: rgba(255, 255, 255, 0.09);
+  --stroke: rgba(255, 255, 255, 0.1);
+  --stroke-strong: rgba(255, 255, 255, 0.2);
+  --text: #f3f6fa;
+  --text-dim: #93a6b8;
+  --text-faint: #5f7487;
+
+  --brand-blue: #0064ff;
+  --blue-bright: #3d8bff;
+  --brand-purple: #d10fe5;
+  --brand-green: #00b584;
+  --banana: #ffce74;
+  --brand-red: #ff6363;
+  --orange-soda: #ff5e3e;
+
+  --radius-xl: 32px;
+  --radius-lg: 24px;
+  --radius-md: 16px;
+  --radius-sm: 10px;
+
+  --font: 'Avenir Next', Muli, system-ui, -apple-system, sans-serif;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --shadow-lg: 0 30px 80px -24px rgba(0, 0, 0, 0.7);
+  --shadow-md: 0 14px 34px -12px rgba(0, 0, 0, 0.55);
+
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  min-height: 100%;
+  overflow-x: hidden;
+  color: var(--text);
+  font-family: var(--font);
+  font-weight: 500;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+#app {
+  width: 100%;
+  min-height: 100dvh;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--blue-bright);
+  outline-offset: 3px;
+}
+
+.display {
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.eyebrow {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

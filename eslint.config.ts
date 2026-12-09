@@ -18,5 +18,12 @@ export default defineConfigWithVueTs(
 
   pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
+  {
+    name: 'app/ui-component-names',
+    rules: {
+      // Single-word names match ui-kit (<Icon>) and read better for these primitives.
+      'vue/multi-word-component-names': ['error', { ignores: ['Icon', 'Avatar', 'Stage'] }],
+    },
+  },
   skipFormatting,
 )

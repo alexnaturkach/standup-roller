@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { colorAt } from '@/lib/palette'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import AppButton from './ui/AppButton.vue'
+import GameFrame from './ui/GameFrame.vue'
+import logoUrl from '@/assets/pocket-prep-logo.svg'
+import { gsap } from '@/lib/motion'
+import { inkOn, personColor } from '@/lib/palette'
 import { randomInt } from '@/lib/random'
 import { rotationToLandOn, sliceIndexAtPointer } from '@/lib/wheel'
 import { useTimeouts } from '@/lib/useTimeouts'
@@ -13,11 +17,15 @@ const emit = defineEmits<{
   'winner-selected': [winner: string]
 }>()
 
+const BULBS = 28
 const later = useTimeouts()
 
+const wheel = ref<HTMLElement | null>(null)
+const pointer = ref<HTMLElement | null>(null)
 const isSpinning = ref(false)
-const rotation = ref(0)
 const winnerIndex = ref<number | null>(null)
+let rotation = 0
+let spin: gsap.core.Tween | null = null
 
 const count = computed(() => props.participants.length)
 const sliceAngle = computed(() => 360 / count.value)
@@ -31,215 +39,309 @@ const slices = computed(() =>
   props.participants.map((name, index) => {
     const start = index * sliceAngle.value
     const end = start + sliceAngle.value
-    const largeArc = sliceAngle.value > 180 ? 1 : 0
+    const mid = start + sliceAngle.value / 2
+    const color = personColor(name)
     return {
       name,
-      color: colorAt(index),
-      path: `M0 0 L${pointAt(start)} A100 100 0 ${largeArc} 1 ${pointAt(end)} Z`,
-      labelRotation: start + sliceAngle.value / 2 - 90,
+      color,
+      ink: inkOn(color),
+      mid,
+      path:
+        count.value === 1
+          ? 'M0 -100 A100 100 0 1 1 -0.01 -100 Z'
+          : `M0 0 L${pointAt(start)} A100 100 0 ${sliceAngle.value > 180 ? 1 : 0} 1 ${pointAt(end)} Z`,
+      labelRotation: mid - 90,
     }
   }),
 )
 
-const labelSize = computed(() => (count.value > 8 ? 10 : 13))
+const labelSize = computed(() => (count.value > 8 ? 9 : count.value > 5 ? 11 : 12.5))
 
-const spin = () => {
-  if (isSpinning.value || winnerIndex.value !== null || count.value === 0) return
-  isSpinning.value = true
-  rotation.value = rotationToLandOn(
-    randomInt(count.value),
-    count.value,
-    rotation.value,
-    5 + randomInt(4),
-    Math.random(),
+const flickPointer = (strength: number) => {
+  gsap.fromTo(
+    pointer.value,
+    { rotation: -14 - 18 * strength },
+    { rotation: 0, duration: 0.45, ease: 'elastic.out(1.1, 0.35)', overwrite: true },
   )
 }
 
-const onSpinEnd = (event: TransitionEvent) => {
-  if (event.target !== event.currentTarget || event.propertyName !== 'transform') return
-  if (!isSpinning.value) return
+const spinWheel = () => {
+  if (isSpinning.value || winnerIndex.value !== null || count.value === 0) return
+  isSpinning.value = true
 
-  isSpinning.value = false
-  const index = sliceIndexAtPointer(rotation.value, count.value)
-  winnerIndex.value = index
-  later(() => emit('winner-selected', props.participants[index] ?? ''), 1800)
+  const target = rotationToLandOn(randomInt(count.value), count.value, rotation, 6 + randomInt(3), Math.random())
+  const state = { rotation, slice: sliceIndexAtPointer(rotation, count.value), last: rotation }
+  const distance = target - rotation
+
+  gsap.fromTo(wheel.value, { scale: 1 }, { scale: 0.97, duration: 0.12, yoyo: true, repeat: 1, ease: 'power2.out' })
+  spin = gsap.to(state, {
+    rotation: target,
+    duration: 6.2,
+    ease: 'spinDown',
+    onUpdate: () => {
+      rotation = state.rotation
+      gsap.set(wheel.value, { rotation })
+      const slice = sliceIndexAtPointer(rotation, count.value)
+      if (slice !== state.slice) {
+        state.slice = slice
+        const speed = Math.min((rotation - state.last) / 12, 1)
+        flickPointer(speed)
+      }
+      state.last = rotation
+    },
+    onComplete: () => land(sliceIndexAtPointer(target, count.value)),
+  })
+
+  if (distance <= 0) land(sliceIndexAtPointer(rotation, count.value))
 }
+
+const land = (index: number) => {
+  isSpinning.value = false
+  winnerIndex.value = index
+
+  const slice = slices.value[index]!
+  const rad = (slice.mid * Math.PI) / 180
+  const group = wheel.value?.querySelector(`[data-index="${index}"]`)
+  if (group) gsap.to(group, { x: Math.sin(rad) * 9, y: -Math.cos(rad) * 9, scale: 1.06, svgOrigin: '0 0', duration: 0.7, ease: 'back.out(2.5)' })
+  gsap.fromTo(pointer.value, { scale: 1.35 }, { scale: 1, duration: 0.8, ease: 'elastic.out(1, 0.4)' })
+  later(() => emit('winner-selected', slice.name), 1900)
+}
+
+const onKeydown = (event: KeyboardEvent) => {
+  if (event.key === ' ' && !(event.target instanceof HTMLButtonElement)) {
+    event.preventDefault()
+    spinWheel()
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  spin?.kill()
+})
 </script>
 
 <template>
-  <div class="spinning-wheel-game">
-    <div class="game-header">
-      <h2>🎡 Spinning Wheel of Fortune</h2>
-      <p>Click the wheel to spin and see who goes first!</p>
-    </div>
-
-    <div class="wheel-container">
-      <div class="wheel-pointer"></div>
-      <div
-        class="wheel"
-        :class="{ spinning: isSpinning, done: winnerIndex !== null }"
-        :style="{ transform: `rotate(${rotation}deg)` }"
-        @click="spin"
-        @transitionend="onSpinEnd"
-      >
-        <svg viewBox="-100 -100 200 200" role="img" aria-label="Wheel of participants">
-          <circle v-if="count === 1" r="100" :fill="slices[0]?.color" />
-          <template v-else>
-            <path
-              v-for="(slice, index) in slices"
-              :key="slice.name"
-              :d="slice.path"
-              :fill="slice.color"
-              class="slice"
-              :class="{ dimmed: winnerIndex !== null && winnerIndex !== index }"
-            />
-          </template>
-          <text
-            v-for="(slice, index) in slices"
-            :key="`label-${slice.name}`"
-            :transform="`rotate(${slice.labelRotation}) translate(58 0)`"
-            :font-size="labelSize"
-            class="slice-label"
-            :class="{ dimmed: winnerIndex !== null && winnerIndex !== index }"
-          >
-            {{ slice.name }}
-          </text>
-        </svg>
-        <div class="wheel-center"></div>
+  <GameFrame
+    emoji="🎡"
+    title="Spinning Wheel of Fortune"
+    subtitle="Give it a spin. Wherever the pointer stops opens standup."
+  >
+    <div class="wheel-stage" :class="{ 'is-spinning': isSpinning, 'is-done': winnerIndex !== null }">
+      <div class="rim">
+        <span
+          v-for="i in BULBS"
+          :key="i"
+          class="bulb"
+          :style="{ '--angle': `${(i * 360) / BULBS}deg`, '--i': i }"
+        ></span>
       </div>
+
+      <div ref="pointer" class="pointer"><span class="pointer__shape"></span></div>
+
+      <div ref="wheel" class="wheel" @click="spinWheel">
+        <svg viewBox="-108 -108 216 216" role="img" aria-label="Wheel of participants">
+          <defs>
+            <radialGradient id="wheel-shade">
+              <stop offset="55%" stop-color="#000" stop-opacity="0" />
+              <stop offset="100%" stop-color="#000" stop-opacity="0.28" />
+            </radialGradient>
+          </defs>
+          <g
+            v-for="(slice, index) in slices"
+            :key="slice.name"
+            :data-index="index"
+            class="slice"
+            :class="{ 'slice--dim': winnerIndex !== null && winnerIndex !== index }"
+          >
+            <path :d="slice.path" :fill="slice.color" class="slice__fill" />
+            <text
+              :transform="`rotate(${slice.labelRotation}) translate(60 0)`"
+              :font-size="labelSize"
+              :fill="slice.ink"
+              class="slice__label"
+            >
+              {{ slice.name }}
+            </text>
+          </g>
+          <circle r="100" fill="url(#wheel-shade)" pointer-events="none" />
+        </svg>
+        <div class="gloss"></div>
+      </div>
+
+      <button class="hub" aria-label="Spin" @click="spinWheel">
+        <img :src="logoUrl" alt="" />
+      </button>
     </div>
 
-    <button class="spin-button" :disabled="isSpinning || winnerIndex !== null" @click="spin">
-      {{ isSpinning ? 'Spinning…' : 'Spin! 🎡' }}
-    </button>
-  </div>
+    <template #actions>
+      <AppButton size="lg" icon="lightning" :disabled="isSpinning || winnerIndex !== null" @click="spinWheel">
+        {{ isSpinning ? 'Spinning…' : winnerIndex !== null ? 'Landed!' : 'Spin the wheel' }}
+      </AppButton>
+    </template>
+  </GameFrame>
 </template>
 
 <style scoped>
-.spinning-wheel-game {
-  width: 100%;
-  min-height: 100dvh;
-  padding: 4.5rem 1rem 2rem;
+.wheel-stage {
+  --size: min(460px, 58vh, 84vw);
+  position: relative;
+  width: calc(var(--size) + 56px);
+  height: calc(var(--size) + 56px);
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
 }
 
-.game-header {
-  text-align: center;
-  margin-bottom: 1.5rem;
+.rim {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, transparent 60%, rgba(255, 255, 255, 0.06) 61%, transparent 75%),
+    linear-gradient(160deg, #22344d, #0b1524 60%, #1a2a40);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -6px 18px rgba(0, 0, 0, 0.6),
+    0 40px 90px -30px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
-.game-header h2 {
-  font-size: 2.5rem;
-  margin-bottom: 1rem;
-  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);
+.bulb {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px;
+  border-radius: 50%;
+  background: #ffe9bf;
+  box-shadow: 0 0 6px 1px rgba(255, 206, 116, 0.65);
+  transform: rotate(var(--angle)) translateY(calc(var(--size) / -2 - 15px));
+  opacity: 0.55;
+  transition: opacity 0.3s ease;
 }
 
-.game-header p {
-  font-size: 1.2rem;
-  opacity: 0.9;
+.is-spinning .bulb {
+  animation: chase 0.5s steps(1) infinite;
+  animation-delay: calc(var(--i) * -0.125s);
 }
 
-.wheel-container {
-  position: relative;
-  margin: 1rem 0 2rem;
+.is-done .bulb {
+  animation: flash 0.28s steps(1) 6;
+  opacity: 1;
 }
 
 .wheel {
-  width: min(380px, 80vw);
-  aspect-ratio: 1;
-  border-radius: 50%;
   position: relative;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
   cursor: pointer;
-  transition: transform 4.5s cubic-bezier(0.17, 0.67, 0.12, 0.99);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
-  border: 8px solid white;
-  overflow: hidden;
-  background: white;
+  will-change: transform;
+}
+
+.is-spinning .wheel,
+.is-done .wheel {
+  cursor: default;
 }
 
 .wheel svg {
   display: block;
   width: 100%;
   height: 100%;
+  overflow: visible;
 }
 
-.wheel.spinning,
-.wheel.done {
-  cursor: default;
+.slice__fill {
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 1.2;
 }
 
 .slice {
-  stroke: white;
-  stroke-width: 1;
-  transition: opacity 0.4s ease;
+  transition: opacity 0.45s var(--ease-out), filter 0.45s var(--ease-out);
 }
 
-.slice-label {
-  fill: white;
-  font-weight: bold;
+.slice--dim {
+  opacity: 0.28;
+  filter: saturate(0.4);
+}
+
+.slice__label {
+  font-weight: 800;
   text-anchor: middle;
   dominant-baseline: central;
-  paint-order: stroke;
-  stroke: rgba(0, 0, 0, 0.25);
-  stroke-width: 2px;
-  transition: opacity 0.4s ease;
+  letter-spacing: -0.01em;
 }
 
-.dimmed {
-  opacity: 0.25;
-}
-
-.wheel-center {
+.gloss {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 40px;
-  height: 40px;
-  background: white;
+  inset: 0;
   border-radius: 50%;
-  transform: translate(-50%, -50%);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
-  border: 2px solid #333;
+  background:
+    radial-gradient(120% 70% at 50% -10%, rgba(255, 255, 255, 0.28), transparent 45%);
+  pointer-events: none;
 }
 
-.wheel-pointer {
+.hub {
   position: absolute;
-  top: -14px;
-  left: 50%;
-  width: 0;
-  height: 0;
-  border-left: 16px solid transparent;
-  border-right: 16px solid transparent;
-  border-top: 34px solid #ffd700;
-  transform: translateX(-50%);
-  z-index: 1;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
-}
-
-.spin-button {
-  background: linear-gradient(45deg, #4ecdc4, #44a08d);
-  color: white;
+  width: 74px;
+  height: 74px;
   border: none;
-  padding: 1rem 2.5rem;
-  font-size: 1.2rem;
-  font-weight: bold;
-  border-radius: 50px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 35% 30%, #5fa0ff, var(--brand-blue) 55%, #003a99);
+  box-shadow:
+    0 0 0 5px #f4f7fb,
+    0 0 0 8px rgba(0, 0, 0, 0.25),
+    0 10px 24px rgba(0, 0, 0, 0.5);
   cursor: pointer;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
-  transition: transform 0.2s ease, opacity 0.2s ease;
+  transition: transform 0.4s var(--ease-spring);
 }
 
-.spin-button:hover:not(:disabled) {
-  transform: translateY(-2px);
+.hub:hover {
+  transform: scale(1.06);
 }
 
-.spin-button:disabled {
-  opacity: 0.6;
-  cursor: default;
+.hub:active {
+  transform: scale(0.94);
+  transition-duration: 0.08s;
+}
+
+.hub img {
+  width: 34px;
+  height: 34px;
+}
+
+.pointer {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  z-index: 2;
+  width: 38px;
+  height: 50px;
+  margin-left: -19px;
+  transform-origin: 50% 14px;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.5));
+}
+
+.pointer__shape {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(180deg, #fff1cc, var(--banana) 45%, #e09a2a);
+  clip-path: polygon(0 0, 100% 0, 100% 38%, 50% 100%, 0 38%);
+}
+
+@keyframes chase {
+  0% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+@keyframes flash {
+  0% { opacity: 1; background: #fff; }
+  50% { opacity: 0.3; }
 }
 </style>

@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import AppButton from './ui/AppButton.vue'
+import Avatar from './ui/Avatar.vue'
+import Icon from './ui/Icon.vue'
 import { games, type Game } from '@/lib/games'
-import { pickRandom } from '@/lib/random'
+import { gsap } from '@/lib/motion'
+import { randomInt } from '@/lib/random'
 import { teams, type TeamId } from '@/lib/roster'
 import { useTimeouts } from '@/lib/useTimeouts'
 
@@ -16,343 +20,427 @@ const emit = defineEmits<{
 const presentParticipants = defineModel<string[]>('present', { required: true })
 
 const later = useTimeouts()
+
+const ITEM_HEIGHT = 112
+const CYCLES = 9
+const reelItems = Array.from({ length: games.length * CYCLES }, (_, i) => games[i % games.length]!)
+
+const strip = ref<HTMLElement | null>(null)
+const reelWindow = ref<HTMLElement | null>(null)
 const isRolling = ref(false)
 const selectedGame = ref<Game | null>(null)
+let position = 0 // index of the reel item under the window
+let spin: gsap.core.Tween | null = null
+
+const roster = computed(() => teams[props.team].participants)
+const canPlay = computed(() => !isRolling.value && !!selectedGame.value && presentParticipants.value.length > 0)
 
 const toggleParticipant = (participant: string) => {
   presentParticipants.value = presentParticipants.value.includes(participant)
     ? presentParticipants.value.filter((p) => p !== participant)
-    : teams[props.team].participants.filter(
-        (p) => p === participant || presentParticipants.value.includes(p),
-      )
+    : roster.value.filter((p) => p === participant || presentParticipants.value.includes(p))
 }
 
+const yFor = (index: number) => -index * ITEM_HEIGHT
+
 const rollForGame = () => {
+  if (isRolling.value || !strip.value) return
   isRolling.value = true
-  later(() => {
-    selectedGame.value = pickRandom(games) ?? null
-    isRolling.value = false
-  }, 2000)
+  selectedGame.value = null
+
+  // Jump back to the same game in the first cycle so every roll has room to spin forward.
+  position %= games.length
+  gsap.set(strip.value, { y: yFor(position) })
+
+  const target = games.length * (CYCLES - 2) + randomInt(games.length)
+  const proxy = { y: yFor(position), last: position }
+  let lastY = proxy.y
+  spin = gsap.to(proxy, {
+    y: yFor(target),
+    duration: 2.6,
+    ease: 'spinDown',
+    onUpdate: () => {
+      const velocity = Math.abs(proxy.y - lastY)
+      lastY = proxy.y
+      gsap.set(strip.value, { y: proxy.y, filter: `blur(${Math.min(velocity / 9, 6).toFixed(2)}px)` })
+
+      const centered = Math.round(-proxy.y / ITEM_HEIGHT)
+      if (centered !== proxy.last) {
+        proxy.last = centered
+        gsap.fromTo(
+          reelWindow.value,
+          { '--tick': 1 },
+          { '--tick': 0, duration: 0.18, ease: 'power2.out', overwrite: true },
+        )
+      }
+    },
+    onComplete: () => {
+      position = target
+      gsap.set(strip.value, { filter: 'blur(0px)' })
+      selectedGame.value = games[target % games.length]!
+      isRolling.value = false
+      gsap.fromTo(
+        reelWindow.value,
+        { scale: 1.06, '--flash': 1 },
+        { scale: 1, '--flash': 0, duration: 0.7, ease: 'elastic.out(1, 0.45)' },
+      )
+    },
+  })
 }
 
 const proceedToGame = () => {
-  if (!selectedGame.value || presentParticipants.value.length === 0) return
-  emit('game-selected', selectedGame.value)
+  if (canPlay.value && selectedGame.value) emit('game-selected', selectedGame.value)
 }
 
-onMounted(() => later(rollForGame, 500))
+const onKeydown = (event: KeyboardEvent) => {
+  if (event.target instanceof HTMLButtonElement) return
+  if (event.key === 'Enter') proceedToGame()
+  if (event.key === ' ') {
+    event.preventDefault()
+    rollForGame()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  later(rollForGame, 650)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  spin?.kill()
+})
 </script>
 
 <template>
-  <div class="game-selector">
-    <div class="selector-content">
-      <h2>🎲 Let's Pick Your Game!</h2>
-      <p>The dice will choose which exciting game we'll play today...</p>
-      
-      <!-- Team Display -->
-      <div class="team-display">
-        <h3>{{ teams[team].emoji }} {{ teams[team].name }}</h3>
-      </div>
-      
-      <!-- Participant Management -->
-      <div class="participant-section">
-        <h3>👥 Who's present today?</h3>
-        <div class="checkbox-list">
-          <label 
-            v-for="participant in teams[team].participants"
-            :key="participant"
-            class="checkbox-item"
-          >
-            <input 
-              type="checkbox" 
-              :checked="presentParticipants.includes(participant)"
-              @change="toggleParticipant(participant)"
-            />
-            <span class="participant-name">{{ participant }}</span>
-          </label>
-        </div>
-        <div class="participant-count">
-          {{ presentParticipants.length }} participant{{ presentParticipants.length !== 1 ? 's' : '' }} present
-        </div>
-      </div>
-      
-      <div class="rolling-area">
-        <div v-if="isRolling" class="rolling-dice">
-          <div class="dice dice-1">🎲</div>
-          <div class="dice dice-2">🎲</div>
-          <div class="dice dice-3">🎲</div>
-        </div>
-        
-        <div v-else-if="selectedGame" class="game-result">
-          <div class="selected-game">
-            <h3>{{ selectedGame.emoji }} {{ selectedGame.name }}</h3>
-            <p>{{ selectedGame.description }}</p>
-          </div>
+  <section class="game-selector">
+    <p class="eyebrow" data-reveal>Step 2</p>
+    <h1 class="display title" data-reveal>Spin up a game</h1>
 
-          <div class="button-group">
-            <button 
-              @click="rollForGame"
-              class="reroll-button"
-            >
-              Re-roll! 🎲
-            </button>
-            <button 
-              @click="proceedToGame"
-              class="proceed-button"
-              :disabled="presentParticipants.length === 0"
-            >
-              Let's Play! 🚀
-            </button>
+    <div class="panels">
+      <div class="panel" data-reveal>
+        <div class="panel__head">
+          <h2>Who's here?</h2>
+          <span class="panel__meta">{{ presentParticipants.length }} of {{ roster.length }}</span>
+        </div>
+        <div class="people">
+          <button
+            v-for="person in roster"
+            :key="person"
+            class="person"
+            :class="{ 'person--absent': !presentParticipants.includes(person) }"
+            :aria-pressed="presentParticipants.includes(person)"
+            @click="toggleParticipant(person)"
+          >
+            <span class="person__avatar">
+              <Avatar :name="person" :size="54" :dim="!presentParticipants.includes(person)" />
+              <span class="person__badge"><Icon type="check" /></span>
+            </span>
+            <span class="person__name">{{ person }}</span>
+          </button>
+        </div>
+        <p class="panel__hint">Tap someone who's out today.</p>
+      </div>
+
+      <div class="panel panel--reel" data-reveal>
+        <div class="panel__head">
+          <h2>Today's game</h2>
+          <span class="panel__meta">{{ games.length }} in the machine</span>
+        </div>
+
+        <div ref="reelWindow" class="reel" :class="{ 'reel--landed': !!selectedGame }">
+          <span class="reel__marker reel__marker--left"></span>
+          <span class="reel__marker reel__marker--right"></span>
+          <div class="reel__viewport">
+            <div ref="strip" class="reel__strip">
+              <div v-for="(game, index) in reelItems" :key="index" class="reel__item">
+                <span class="reel__emoji">{{ game.emoji }}</span>
+                <span class="reel__name">{{ game.name }}</span>
+              </div>
+            </div>
           </div>
         </div>
+
+        <Transition name="swap" mode="out-in">
+          <p :key="selectedGame?.id ?? 'rolling'" class="reel__description">
+            {{ selectedGame ? selectedGame.description : 'Rolling…' }}
+          </p>
+        </Transition>
       </div>
     </div>
-  </div>
+
+    <div class="actions" data-reveal>
+      <AppButton variant="secondary" size="lg" icon="lightning" :disabled="isRolling" @click="rollForGame">
+        Re-roll
+      </AppButton>
+      <AppButton size="lg" icon-right="launch" :disabled="!canPlay" @click="proceedToGame">
+        Let's play
+      </AppButton>
+    </div>
+    <p class="keys" data-reveal><kbd>Space</kbd> re-roll · <kbd>Enter</kbd> play</p>
+  </section>
 </template>
 
 <style scoped>
 .game-selector {
-  width: 100%;
   min-height: 100dvh;
-  padding: 4.5rem 1rem 2rem;
+  padding: 100px 1.5rem 2.5rem;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-}
-
-.selector-content {
-  text-align: center;
-  max-width: 600px;
-  padding: 2rem;
-}
-
-h2 {
-  font-size: 2.5rem;
-  margin-bottom: 1rem;
-  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);
-}
-
-p {
-  font-size: 1.2rem;
-  margin-bottom: 2rem;
-  opacity: 0.9;
-}
-
-.participant-section {
-  margin-bottom: 2rem;
-  background: rgba(255, 255, 255, 0.1);
-  padding: 1.5rem;
-  border-radius: 15px;
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-}
-
-.participant-section h3 {
-  font-size: 1.5rem;
-  margin: 0 0 1rem 0;
-  color: #4ecdc4;
   text-align: center;
 }
 
-.team-display {
-  margin-bottom: 1.5rem;
-  background: rgba(78, 205, 196, 0.2);
-  padding: 1rem;
-  border-radius: 15px;
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(78, 205, 196, 0.3);
+.title {
+  font-size: clamp(2.2rem, 5vw, 3.8rem);
+  margin: 0.6rem 0 2.2rem;
 }
 
-.team-display h3 {
-  font-size: 1.5rem;
-  margin: 0;
-  color: #4ecdc4;
-  text-align: center;
-  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.3);
-}
-
-.checkbox-list {
+.panels {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.checkbox-item {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  cursor: pointer;
-  padding: 0.5rem;
-  border-radius: 8px;
-  transition: background-color 0.3s ease;
-}
-
-.checkbox-item:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.checkbox-item input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
-  accent-color: #4ecdc4;
-  cursor: pointer;
-}
-
-.participant-name {
-  font-weight: bold;
-  color: white;
-  font-size: 1rem;
-}
-
-.participant-count {
-  text-align: center;
-  font-size: 1rem;
-  color: #4ecdc4;
-  font-weight: bold;
-}
-
-.rolling-area {
-  min-height: 200px;
-  display: flex;
-  align-items: center;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 440px));
+  gap: 1.5rem;
   justify-content: center;
-}
-
-.rolling-dice {
-  display: flex;
-  gap: 1rem;
-  animation: bounce 0.6s infinite alternate;
-}
-
-.dice {
-  font-size: 3rem;
-  animation: spin 0.5s linear infinite;
-}
-
-.dice-1 {
-  animation-delay: 0s;
-}
-
-.dice-2 {
-  animation-delay: 0.2s;
-}
-
-.dice-3 {
-  animation-delay: 0.4s;
-}
-
-.game-result {
-  animation: slideIn 0.5s ease-out;
-}
-
-.selected-game {
-  background: rgba(255, 255, 255, 0.1);
-  padding: 2rem;
-  border-radius: 20px;
+  width: 100%;
   margin-bottom: 2rem;
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.2);
 }
 
-.selected-game h3 {
-  font-size: 2rem;
-  margin-bottom: 1rem;
-  color: #4ecdc4;
+.panel {
+  padding: 1.5rem;
+  border-radius: var(--radius-xl);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.02));
+  box-shadow:
+    inset 0 0 0 1px var(--stroke),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    var(--shadow-lg);
+  backdrop-filter: blur(16px);
+  display: flex;
+  flex-direction: column;
 }
 
-.selected-game p {
-  font-size: 1.1rem;
-  opacity: 0.9;
-  margin: 0;
+.panel__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 1.25rem;
 }
 
-.button-group {
+.panel__head h2 {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.panel__meta {
+  font-size: 0.85rem;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.panel__hint {
+  margin-top: auto;
+  padding-top: 1rem;
+  font-size: 0.85rem;
+  color: var(--text-faint);
+}
+
+.people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+  gap: 0.75rem;
+}
+
+.person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.75rem 0.25rem;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.2s ease, transform 0.4s var(--ease-spring);
+}
+
+.person:hover {
+  background: var(--surface);
+}
+
+.person:active {
+  transform: scale(0.94);
+  transition-duration: 0.08s;
+}
+
+.person__avatar {
+  position: relative;
+}
+
+.person__badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: white;
+  background: var(--brand-green);
+  box-shadow: 0 0 0 3px #0f1d30;
+  transition:
+    transform 0.45s var(--ease-spring),
+    opacity 0.2s ease;
+}
+
+.person--absent .person__badge {
+  transform: scale(0) rotate(-90deg);
+  opacity: 0;
+}
+
+.person__name {
+  font-weight: 600;
+  font-size: 0.95rem;
+  position: relative;
+  transition: color 0.3s ease;
+}
+
+.person__name::after {
+  content: '';
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: 52%;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--text-dim);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.35s var(--ease-out);
+}
+
+.person--absent .person__name {
+  color: var(--text-faint);
+}
+
+.person--absent .person__name::after {
+  transform: scaleX(1);
+}
+
+.reel {
+  --tick: 0;
+  --flash: 0;
+  position: relative;
+  height: 112px;
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0) 30%, rgba(0, 0, 0, 0) 70%, rgba(0, 0, 0, 0.55)),
+    #08111d;
+  box-shadow:
+    inset 0 0 0 1px var(--stroke),
+    inset 0 0 0 calc(var(--flash) * 3px) var(--banana),
+    0 0 calc(var(--flash) * 50px) calc(var(--flash) * 6px) rgba(255, 206, 116, 0.45);
+}
+
+.reel__viewport {
+  height: 100%;
+  overflow: hidden;
+  mask-image: linear-gradient(180deg, transparent, black 24%, black 76%, transparent);
+}
+
+.reel__strip {
+  will-change: transform, filter;
+}
+
+.reel__item {
+  height: 112px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9rem;
+  padding: 0 1rem;
+}
+
+.reel__emoji {
+  font-size: 2.8rem;
+  line-height: 1;
+}
+
+.reel__name {
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-align: left;
+}
+
+.reel__marker {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  width: 0;
+  height: 0;
+  border-top: 9px solid transparent;
+  border-bottom: 9px solid transparent;
+  transform: translateY(-50%) translateX(calc(var(--dir) * var(--tick) * 5px));
+}
+
+.reel__marker--left {
+  --dir: 1;
+  left: 8px;
+  border-left: 12px solid var(--banana);
+}
+
+.reel__marker--right {
+  --dir: -1;
+  right: 8px;
+  border-right: 12px solid var(--banana);
+}
+
+.reel__description {
+  margin-top: 1.1rem;
+  min-height: 3em;
+  color: var(--text-dim);
+}
+
+.swap-enter-active,
+.swap-leave-active {
+  transition:
+    opacity 0.25s ease,
+    transform 0.35s var(--ease-out);
+}
+
+.swap-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.swap-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.actions {
   display: flex;
   gap: 1rem;
-  justify-content: center;
   flex-wrap: wrap;
+  justify-content: center;
 }
 
-.reroll-button {
-  background: linear-gradient(45deg, #95a5a6, #7f8c8d);
-  color: white;
-  border: none;
-  padding: 1rem 2rem;
-  font-size: 1.2rem;
-  font-weight: bold;
-  border-radius: 50px;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+.keys {
+  margin-top: 1.1rem;
+  font-size: 0.8rem;
+  color: var(--text-faint);
 }
 
-.reroll-button:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
-}
-
-.proceed-button {
-  background: linear-gradient(45deg, #4ecdc4, #44a08d);
-  color: white;
-  border: none;
-  padding: 1rem 2rem;
-  font-size: 1.2rem;
-  font-weight: bold;
-  border-radius: 50px;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
-}
-
-.proceed-button:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
-}
-
-.proceed-button:active {
-  transform: translateY(0);
-}
-
-.proceed-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  transform: none;
-}
-
-@keyframes bounce {
-  0% { transform: translateY(0); }
-  100% { transform: translateY(-20px); }
-}
-
-@keyframes spin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
-}
-
-@keyframes slideIn {
-  from {
-    opacity: 0;
-    transform: translateY(30px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-/* Responsive design */
-@media (max-width: 768px) {
-  .button-group {
-    flex-direction: column;
-    align-items: center;
-  }
-  
-  .reroll-button, .proceed-button {
-    width: 100%;
-    max-width: 250px;
-  }
+kbd {
+  font-family: inherit;
+  font-size: 0.75rem;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-strong);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.4), inset 0 0 0 1px var(--stroke);
+  color: var(--text-dim);
 }
 </style>

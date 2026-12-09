@@ -1,4 +1,5 @@
 import type { Component } from 'vue'
+import type { Mood } from '@/components/ui/Stage.vue'
 import SpinningWheel from '@/components/SpinningWheel.vue'
 import BalloonPop from '@/components/BalloonPop.vue'
 import HotPotato from '@/components/HotPotato.vue'
@@ -11,6 +12,7 @@ export interface Game {
   name: string
   emoji: string
   description: string
+  mood: Mood
   /** Receives `participants: string[]` and emits `winner-selected` with one of them. */
   component: Component
 }
@@ -18,6 +20,7 @@ export interface Game {
 export const games: Game[] = [
   {
     id: 'wheel',
+    mood: 'brand',
     name: 'Spinning Wheel of Fortune',
     emoji: '🎡',
     description: 'Spin the wheel and see who it lands on!',
@@ -25,6 +28,7 @@ export const games: Game[] = [
   },
   {
     id: 'balloons',
+    mood: 'sky',
     name: 'Balloon Pop Challenge',
     emoji: '🎈',
     description: 'Pop balloons to reveal names - last one standing wins!',
@@ -32,6 +36,7 @@ export const games: Game[] = [
   },
   {
     id: 'hot-potato',
+    mood: 'warm',
     name: 'Hot Potato',
     emoji: '🥔',
     description: 'Pass the potato around for 15 seconds or stop it early!',
@@ -39,6 +44,7 @@ export const games: Game[] = [
   },
   {
     id: 'magic-8-ball',
+    mood: 'mystic',
     name: 'Magic 8-Ball Shake',
     emoji: '🔮',
     description: 'Shake the mystical ball for your answer!',
@@ -46,6 +52,7 @@ export const games: Game[] = [
   },
   {
     id: 'sticks',
+    mood: 'wood',
     name: 'Drawing Sticks',
     emoji: '🪵',
     description: 'Assign sticks to everyone and reveal who got the short one.',
@@ -53,6 +60,7 @@ export const games: Game[] = [
   },
   {
     id: 'pong',
+    mood: 'arcade',
     name: 'Pong',
     emoji: '🏓',
     description: 'Hit the mystery blocks to reveal participants — first to 5 wins!',

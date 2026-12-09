@@ -15,10 +15,14 @@
     "lint:check": "eslint ."
   },
   "dependencies": {
-    "vue": "3.5.22"
+    "@pocketprep/ui-kit": "3.9.23",
+    "canvas-confetti": "1.9.4",
+    "gsap": "3.15.1",
+    "vue": "3.5.27"
   },
   "devDependencies": {
     "@tsconfig/node22": "22.0.2",
+    "@types/canvas-confetti": "1.9.0",
     "@types/node": "22.18.6",
     "@vitejs/plugin-vue": "6.0.1",
     "@vue/eslint-config-prettier": "10.2.0",
