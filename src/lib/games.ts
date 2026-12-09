@@ -6,6 +6,7 @@ import HotPotato from '@/components/HotPotato.vue'
 import Magic8Ball from '@/components/Magic8Ball.vue'
 import DrawingSticks from '@/components/DrawingSticks.vue'
 import PongGame from '@/components/PongGame.vue'
+import ScratchCard from '@/components/ScratchCard.vue'
 
 export interface Game {
   id: string
@@ -65,5 +66,13 @@ export const games: Game[] = [
     emoji: '🏓',
     description: 'Hit the mystery blocks to reveal participants — first to 5 wins!',
     component: PongGame,
+  },
+  {
+    id: 'scratch',
+    mood: 'lucky',
+    name: 'Scratch Card',
+    emoji: '🎟️',
+    description: 'Scratch off the foil to reveal who opens standup.',
+    component: ScratchCard,
   },
 ]

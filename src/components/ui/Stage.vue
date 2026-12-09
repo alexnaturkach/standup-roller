@@ -1,5 +1,5 @@
 <script setup lang="ts">
-export type Mood = 'brand' | 'warm' | 'mystic' | 'sky' | 'wood' | 'arcade' | 'gold'
+export type Mood = 'brand' | 'warm' | 'mystic' | 'sky' | 'wood' | 'arcade' | 'gold' | 'lucky'
 
 const { mood = 'brand' } = defineProps<{ mood?: Mood }>()
 
@@ -11,6 +11,7 @@ const moods: Record<Mood, [string, string, string]> = {
   wood: ['#f2a93b', '#ff8a3d', '#0064ff'],
   arcade: ['#00e5ff', '#d10fe5', '#0064ff'],
   gold: ['#ffce74', '#ff8a3d', '#d10fe5'],
+  lucky: ['#00b584', '#ffce74', '#3d8bff'],
 }
 </script>
 

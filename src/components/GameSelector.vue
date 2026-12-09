@@ -30,6 +30,8 @@ const reelWindow = ref<HTMLElement | null>(null)
 const isRolling = ref(false)
 const selectedGame = ref<Game | null>(null)
 let position = 0 // index of the reel item under the window
+// `?game=<id>` makes the first roll land on that game: handy for trying a specific one.
+let requestedGame = games.findIndex((g) => g.id === new URLSearchParams(location.search).get('game'))
 let spin: gsap.core.Tween | null = null
 
 const roster = computed(() => teams[props.team].participants)
@@ -52,7 +54,8 @@ const rollForGame = () => {
   position %= games.length
   gsap.set(strip.value, { y: yFor(position) })
 
-  const target = games.length * (CYCLES - 2) + randomInt(games.length)
+  const target = games.length * (CYCLES - 2) + (requestedGame >= 0 ? requestedGame : randomInt(games.length))
+  requestedGame = -1
   const proxy = { y: yFor(position), last: position }
   let lastY = proxy.y
   spin = gsap.to(proxy, {
