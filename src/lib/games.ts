@@ -7,6 +7,7 @@ import Magic8Ball from '@/components/Magic8Ball.vue'
 import DrawingSticks from '@/components/DrawingSticks.vue'
 import PongGame from '@/components/PongGame.vue'
 import ScratchCard from '@/components/ScratchCard.vue'
+import CutTheWire from '@/components/CutTheWire.vue'
 
 export interface Game {
   id: string
@@ -74,5 +75,13 @@ export const games: Game[] = [
     emoji: '🎟️',
     description: 'Scratch off the foil to reveal who opens standup.',
     component: ScratchCard,
+  },
+  {
+    id: 'wire',
+    mood: 'danger',
+    name: 'Cut the Wire',
+    emoji: '💣',
+    description: 'Take turns cutting wires. Whoever cuts the live one opens standup.',
+    component: CutTheWire,
   },
 ]
