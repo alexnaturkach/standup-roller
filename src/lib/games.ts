@@ -8,6 +8,7 @@ import DrawingSticks from '@/components/DrawingSticks.vue'
 import PongGame from '@/components/PongGame.vue'
 import ScratchCard from '@/components/ScratchCard.vue'
 import CutTheWire from '@/components/CutTheWire.vue'
+import Derby from '@/components/Derby.vue'
 
 export interface Game {
   id: string
@@ -83,5 +84,13 @@ export const games: Game[] = [
     emoji: '💣',
     description: 'Take turns cutting wires. Whoever cuts the live one opens standup.',
     component: CutTheWire,
+  },
+  {
+    id: 'derby',
+    mood: 'turf',
+    name: 'Standup Derby',
+    emoji: '🏇',
+    description: 'One lane each, same odds for all. The winner opens standup.',
+    component: Derby,
   },
 ]
