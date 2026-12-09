@@ -9,6 +9,7 @@ import PongGame from '@/components/PongGame.vue'
 import ScratchCard from '@/components/ScratchCard.vue'
 import CutTheWire from '@/components/CutTheWire.vue'
 import Derby from '@/components/Derby.vue'
+import PegDrop from '@/components/PegDrop.vue'
 
 export interface Game {
   id: string
@@ -92,5 +93,13 @@ export const games: Game[] = [
     emoji: '🏇',
     description: 'One lane each, same odds for all. The winner opens standup.',
     component: Derby,
+  },
+  {
+    id: 'pegs',
+    mood: 'candy',
+    name: 'Peg Drop',
+    emoji: '🪙',
+    description: 'Drop a chip through the pegs into shuffled slots. Where it lands opens standup.',
+    component: PegDrop,
   },
 ]
